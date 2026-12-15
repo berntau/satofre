@@ -128,18 +128,25 @@ pub fn import_csv(conn: &mut Connection, path: &str) -> Result<(usize, usize)> {
              VALUES (?1,?2,?3,?4,?5,?6)",
             params![date, description, cat_id, acc_id, to_units(amount, acc_kind), excluded],
         )?;
+        let first_tx_id = tx.last_insert_rowid();
         imported += 1;
 
-        // Transferência: segunda perna
+        // Transferência: segunda perna (ligada por pair_id)
         if !to_account_s.is_empty() {
             if let Ok((to_name, to_cur)) = parse_account(&to_account_s) {
                 let to_kind = if to_cur.eq_ignore_ascii_case("btc") { "btc" } else { "fiat" };
                 let to_id = db::get_or_create_account(&tx, &to_name, to_kind, &to_cur)?;
                 let to_amount: f64 = to_amount_s.parse().unwrap_or(-amount);
+                // liga as duas pernas que acabaram de ser inseridas
+                let pid = db::next_pair_id(&tx)?;
                 tx.execute(
-                    "INSERT INTO transactions(date, description, category_id, account_id, amount, excluded)
-                     VALUES (?1,?2,?3,?4,?5,?6)",
-                    params![date, description, cat_id, to_id, to_units(to_amount, to_kind), excluded],
+                    "UPDATE transactions SET pair_id=?1 WHERE id=?2",
+                    params![pid, first_tx_id],
+                )?;
+                tx.execute(
+                    "INSERT INTO transactions(date, description, category_id, account_id, amount, excluded, pair_id)
+                     VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                    params![date, description, cat_id, to_id, to_units(to_amount, to_kind), excluded, pid],
                 )?;
             }
         }

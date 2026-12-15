@@ -82,16 +82,27 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 
 ## TUI
 
-| Tecla | Ação |
-|---|---|
-| `q` / `Esc` | sair |
-| `Tab` / `←` `→` | trocar de aba |
-| `1` `2` `3` `4` | Resumo · Transações · Fixos · Ativos |
-| `↑` `↓` / `j` `k` | rolar seleção |
-| `PgUp` `PgDn` `Home` `End` | rolar |
-| `r` | recarregar do banco |
+| Tecla | Onde | Ação |
+|---|---|---|
+| `q` | geral | sair |
+| `Tab` / `←` `→` | geral | trocar de aba |
+| `1` `2` `3` `4` | geral | Resumo · Transações · Fixos · Ativos |
+| `↑` `↓` / `j` `k` | listas | rolar seleção |
+| `r` | geral | recarregar do banco |
+| `a` | geral | nova transação (despesa, receita ou transferência) |
+| `n` | geral | nova conta (fiat ou bitcoin) |
+| `e` / `Enter` | Transações | editar o lançamento selecionado |
+| `d` | Transações | excluir (com confirmação; transferência apaga as duas pernas) |
+| `/` | Transações | buscar por descrição, categoria ou conta |
+| `f` | Transações | filtrar por conta (cicla: todas → cada conta) |
+| `c` | Transações | filtrar por categoria |
+| `x` / `Esc` | Transações | limpar filtros |
 
-Linhas em cinza na aba Transações são lançamentos **excluídos** (aportes iniciais e transferências entre carteiras — contam no saldo, não entram em receita/despesa).
+No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
+excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
+
+Linhas em cinza na aba Transações são lançamentos **excluídos** (aportes iniciais e transferências
+entre carteiras — contam no saldo, não entram em receita/despesa).
 
 ## Modelo de dados (SQLite)
 
@@ -113,7 +124,7 @@ Dinheiro é sempre inteiro (`i64`) — nunca float.
 ## Roadmap
 
 - [x] Fase 0 — schema, import do CSV do Valt, saldos, TUI somente-leitura
-- [ ] Fase 1 — adicionar/editar/excluir pela TUI, filtros, despesas fixas (ocorrência mensal)
+- [x] Fase 1 — CRUD pela TUI (despesa/receita/transferência), contas, categorias, filtros e busca
 - [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
 - [ ] Fase 3 — criptografia em repouso, backup/export
 - [ ] Fase 4 — cotação do BTC (opcional, desligável)

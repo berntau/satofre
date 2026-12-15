@@ -30,7 +30,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
       account_id INTEGER NOT NULL REFERENCES accounts(id),
       amount INTEGER NOT NULL,       -- cents (fiat) or sats (btc); signed
       excluded INTEGER NOT NULL DEFAULT 0,
-      notes TEXT
+      notes TEXT,
+      pair_id INTEGER               -- liga as duas pernas de uma transferência
     );
     CREATE TABLE IF NOT EXISTS prices(
       date TEXT PRIMARY KEY,
@@ -55,6 +56,15 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     );
     "#,
     )?;
+    // migração para bancos criados antes da coluna pair_id existir
+    let has_pair = {
+        let mut stmt = conn.prepare("PRAGMA table_info(transactions)")?;
+        let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        cols.filter_map(|c| c.ok()).any(|c| c == "pair_id")
+    };
+    if !has_pair {
+        conn.execute_batch("ALTER TABLE transactions ADD COLUMN pair_id INTEGER")?;
+    }
     Ok(())
 }
 
@@ -84,6 +94,33 @@ pub fn find_account(conn: &Connection, name: &str) -> Result<(i64, String)> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )
     .map_err(|_| anyhow!("conta não encontrada: {name}"))
+}
+
+#[derive(Debug, Clone)]
+pub struct AccountLite {
+    pub id: i64,
+    pub name: String,
+    pub kind: String,
+    pub currency: String,
+}
+
+pub fn accounts_lite(conn: &Connection) -> Result<Vec<AccountLite>> {
+    let mut stmt = conn.prepare("SELECT id, name, kind, currency FROM accounts ORDER BY kind DESC, name")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(AccountLite {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: r.get(2)?,
+            currency: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub fn category_names(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM categories ORDER BY name")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
 #[derive(Debug, Clone)]
@@ -119,15 +156,19 @@ pub struct TxRow {
     pub date: String,
     pub description: String,
     pub category: String,
+    pub category_id: Option<i64>,
     pub account: String,
+    pub account_id: i64,
     pub kind: String,
     pub amount: i64,
     pub excluded: bool,
+    pub pair_id: Option<i64>,
 }
 
 pub fn transactions(conn: &Connection) -> Result<Vec<TxRow>> {
     let mut stmt = conn.prepare(
-        "SELECT t.id, t.date, t.description, COALESCE(c.name,''), a.name, a.kind, t.amount, t.excluded
+        "SELECT t.id, t.date, t.description, COALESCE(c.name,''), t.category_id, a.name, t.account_id,
+                a.kind, t.amount, t.excluded, t.pair_id
          FROM transactions t
          LEFT JOIN categories c ON c.id = t.category_id
          JOIN accounts a ON a.id = t.account_id
@@ -139,13 +180,77 @@ pub fn transactions(conn: &Connection) -> Result<Vec<TxRow>> {
             date: r.get(1)?,
             description: r.get(2)?,
             category: r.get(3)?,
-            account: r.get(4)?,
-            kind: r.get(5)?,
-            amount: r.get(6)?,
-            excluded: r.get::<_, i64>(7)? != 0,
+            category_id: r.get(4)?,
+            account: r.get(5)?,
+            account_id: r.get(6)?,
+            kind: r.get(7)?,
+            amount: r.get(8)?,
+            excluded: r.get::<_, i64>(9)? != 0,
+            pair_id: r.get(10)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+#[derive(Debug, Clone)]
+pub struct NewTx {
+    pub date: String,
+    pub description: String,
+    pub category_id: Option<i64>,
+    pub account_id: i64,
+    pub amount: i64,
+    pub excluded: bool,
+    pub pair_id: Option<i64>,
+}
+
+pub fn insert_tx(conn: &Connection, t: &NewTx) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO transactions(date, description, category_id, account_id, amount, excluded, pair_id)
+         VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            t.date,
+            t.description,
+            t.category_id,
+            t.account_id,
+            t.amount,
+            if t.excluded { 1 } else { 0 },
+            t.pair_id
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_tx(conn: &Connection, id: i64, t: &NewTx) -> Result<()> {
+    conn.execute(
+        "UPDATE transactions SET date=?1, description=?2, category_id=?3, account_id=?4,
+         amount=?5, excluded=?6, pair_id=?7 WHERE id=?8",
+        params![
+            t.date,
+            t.description,
+            t.category_id,
+            t.account_id,
+            t.amount,
+            if t.excluded { 1 } else { 0 },
+            t.pair_id,
+            id
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_tx(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM transactions WHERE id=?1", [id])?;
+    Ok(())
+}
+
+pub fn delete_pair(conn: &Connection, pair_id: i64) -> Result<()> {
+    conn.execute("DELETE FROM transactions WHERE pair_id=?1", [pair_id])?;
+    Ok(())
+}
+
+pub fn next_pair_id(conn: &Connection) -> Result<i64> {
+    let v: i64 = conn.query_row("SELECT COALESCE(MAX(pair_id),0)+1 FROM transactions", [], |r| r.get(0))?;
+    Ok(v)
 }
 
 pub fn latest_price(conn: &Connection, on_or_before: &str) -> Result<Option<f64>> {
