@@ -1,3 +1,5 @@
+<img src="assets/icon.png" width="110" align="right" alt="satofre">
+
 # satofre
 
 **Finanças pessoais em sats.** App local, offline, em Rust, com interface de terminal (TUI).
@@ -17,6 +19,13 @@ Baixe o arquivo do seu sistema na aba [Releases](../../releases) (ou em **Action
 | Windows | `satofre-windows-x64.zip` → `satofre.exe` |
 | Linux | `satofre-linux-x64.zip` → `satofre` |
 | macOS | `satofre-macos-arm64.zip` → `satofre` |
+
+### Linux: atalho no menu
+
+```bash
+cp packaging/satofre.desktop ~/.local/share/applications/
+cp assets/icon.png ~/.local/share/icons/satofre.png
+```
 
 No Windows: extraia e **dê dois cliques no `satofre.exe`** — ele abre a TUI direto, sem terminal nem comandos. O banco (`satofre.db`) é criado/aberto ao lado do executável, então a pasta inteira é portátil (copie a pasta inteira para backup/mudar de PC).
 
@@ -108,6 +117,15 @@ Dinheiro é sempre inteiro (`i64`) — nunca float.
 - [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
 - [ ] Fase 3 — criptografia em repouso, backup/export
 - [ ] Fase 4 — cotação do BTC (opcional, desligável)
+
+## Estrutura
+
+```
+src/         código (main, db, import, tui)
+assets/      icon.png e satofre.ico (embutido no .exe via build.rs/winresource)
+packaging/   satofre.desktop (Linux)
+examples/    exemplo.csv — dados fictícios, formato aceito pelo import
+```
 
 ## Licença
 

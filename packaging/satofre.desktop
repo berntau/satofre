@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=satofre
+Comment=Finanças pessoais em sats — TUI local, offline
+Exec=satofre
+Icon=satofre
+Terminal=true
+Categories=Office;Finance;
+Keywords=bitcoin;sats;financas;orcamento;
