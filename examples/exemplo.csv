@@ -1,0 +1,7 @@
+date,description,amount,account,to_account,to_amount,category
+2025-03-01,Salário,3500.00,Conta Exemplo [BRL],,,"Salário"
+2025-03-02,Padaria,-18.50,Conta Exemplo [BRL],,,"Alimentação"
+2025-03-05,Conta de luz,-92.30,Conta Exemplo [BRL],,,"Contas"
+2025-03-10,Compra de BTC,-300.00,Conta Exemplo [BRL],Carteira Exemplo [btc],0.00010000,"Investimento"
+2025-03-15,Aluguel,-900.00,Conta Exemplo [BRL],,,"Moradia"
+2025-03-31,Rendimento em sats,0.00000500,Carteira Exemplo [btc],,,"Rendimentos"

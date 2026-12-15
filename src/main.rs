@@ -1,0 +1,157 @@
+mod db;
+mod import;
+mod tui;
+
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "satofre", version, about = "Finanças pessoais em sats — TUI local, offline, em Rust")]
+struct Cli {
+    /// Caminho do banco SQLite (padrão: satofre.db ao lado do executável)
+    #[arg(long, global = true)]
+    db: Option<String>,
+    #[command(subcommand)]
+    cmd: Option<Cmd>,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Cria uma conta (ex.: satofre account "Conta Exemplo" --currency BRL)
+    Account {
+        name: String,
+        /// fiat ou btc
+        #[arg(long, default_value = "fiat")]
+        kind: String,
+        /// Código da moeda (BRL, USD…); ignorado para btc
+        #[arg(long, default_value = "BRL")]
+        currency: String,
+    },
+    /// Importa transações de um CSV (formato Valt ou do próprio satofre)
+    Import { file: String },
+    /// Exporta todas as transações para CSV
+    Export { file: String },
+    /// Mostra saldos por conta e total
+    Balance,
+    /// Lança uma transação (valor negativo = despesa, positivo = receita)
+    Add {
+        date: String,
+        description: String,
+        #[arg(allow_negative_numbers = true)]
+        amount: f64,
+        account: String,
+        category: String,
+    },
+    /// Define o preço do BTC em BRL numa data (YYYY-MM-DD)
+    Price { date: String, btc_brl: f64 },
+    /// Abre a TUI
+    Tui,
+}
+
+#[cfg(unix)]
+fn reset_sigpipe() {
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL); }
+}
+#[cfg(not(unix))]
+fn reset_sigpipe() {}
+
+fn default_db_path() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            return dir.join("satofre.db");
+        }
+    }
+    std::path::PathBuf::from("satofre.db")
+}
+
+fn main() -> Result<()> {
+    reset_sigpipe();
+    let cli = Cli::parse();
+    let db_path = cli
+        .db
+        .clone()
+        .unwrap_or_else(|| default_db_path().to_string_lossy().to_string());
+    let mut conn = db::open(&db_path)?;
+    match cli.cmd.unwrap_or(Cmd::Tui) {
+        Cmd::Account { name, kind, currency } => {
+            let kind = kind.to_lowercase();
+            let cur = if kind == "btc" { "BTC".to_string() } else { currency.to_uppercase() };
+            let id = db::get_or_create_account(&conn, &name, &kind, &cur)?;
+            println!("conta ok: {name} [{cur}] (id {id})");
+        }
+        Cmd::Import { file } => {
+            if !std::path::Path::new(&file).exists() {
+                anyhow::bail!(
+                    "arquivo não encontrado: '{file}'\n  use o caminho até o CSV (ex.: .\\Valt-Windows-v0.3.5.2\\valt-transactions-15-12-26.csv) ou copie o arquivo para a pasta atual"
+                );
+            }
+            let (n, s) = import::import_csv(&mut conn, &file)?;
+            println!("importadas {n} linhas (ignoradas {s})");
+            if n == 0 {
+                println!("nenhuma linha importada — o CSV precisa do cabeçalho date,description,amount,account,to_account,to_amount,category");
+            }
+            print_balance(&conn)?;
+        }
+        Cmd::Export { file } => {
+            let n = import::export_csv(&conn, &file)?;
+            println!("exportadas {n} transações para {file}");
+        }
+        Cmd::Balance => print_balance(&conn)?,
+        Cmd::Add {
+            date,
+            description,
+            amount,
+            account,
+            category,
+        } => {
+            let (acc_id, kind) = db::find_account(&conn, &account)?;
+            let cat_id = db::get_or_create_category(&conn, &category)?;
+            let units = if kind == "btc" {
+                (amount * 1e8).round() as i64
+            } else {
+                (amount * 100.0).round() as i64
+            };
+            conn.execute(
+                "INSERT INTO transactions(date, description, category_id, account_id, amount)
+                 VALUES (?1,?2,?3,?4,?5)",
+                rusqlite::params![date, description, cat_id, acc_id, units],
+            )?;
+            println!("ok: {description} {}", db::fmt_amount(&kind, units));
+            print_balance(&conn)?;
+        }
+        Cmd::Price { date, btc_brl } => {
+            conn.execute(
+                "INSERT INTO prices(date, btc_brl) VALUES (?1,?2)
+                 ON CONFLICT(date) DO UPDATE SET btc_brl = excluded.btc_brl",
+                rusqlite::params![date, btc_brl],
+            )?;
+            println!("preço {date} = R$ {btc_brl:.2}");
+        }
+        Cmd::Tui => tui::run(&mut conn)?,
+    }
+    Ok(())
+}
+
+fn print_balance(conn: &rusqlite::Connection) -> Result<()> {
+    let bs = db::balances(conn)?;
+    let mut fiat_cents = 0i64;
+    let mut btc_sats = 0i64;
+    for a in &bs {
+        println!("{:<16} {:>18}", a.name, db::fmt_amount(&a.kind, a.balance));
+        if a.kind == "btc" {
+            btc_sats += a.balance;
+        } else if a.currency == "BRL" {
+            fiat_cents += a.balance;
+        }
+    }
+    if let Some(p) = db::latest_price(conn, "9999-12-31")? {
+        let total_brl = fiat_cents as f64 / 100.0 + btc_sats as f64 / 1e8 * p;
+        let total_sats = btc_sats + (fiat_cents as f64 / 100.0 / p * 1e8) as i64;
+        println!("{}", "-".repeat(36));
+        println!("{:<16} {:>18}", "TOTAL", db::fmt_brl((total_brl * 100.0).round() as i64));
+        println!("{:<16} {:>18}", "em sats", format!("{total_sats} sats"));
+    } else {
+        println!("(sem preço do BTC — use: satofre price YYYY-MM-DD <btc_brl>)");
+    }
+    Ok(())
+}

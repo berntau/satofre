@@ -1,0 +1,114 @@
+# satofre
+
+**Finanças pessoais em sats.** App local, offline, em Rust, com interface de terminal (TUI).
+
+Cada pessoa roda o seu: os dados ficam num único arquivo SQLite na sua máquina — sem nuvem, sem conta, sem telemetria. Toda despesa é convertida em satoshis pelo preço do BTC na data.
+
+> `sato` (satoshi) + `fre` (cofre).
+
+## Instalar
+
+### Binário pronto (recomendado)
+
+Baixe o arquivo do seu sistema na aba [Releases](../../releases) (ou em **Actions → build → Artifacts**):
+
+| Sistema | Arquivo |
+|---|---|
+| Windows | `satofre-windows-x64.zip` → `satofre.exe` |
+| Linux | `satofre-linux-x64.zip` → `satofre` |
+| macOS | `satofre-macos-arm64.zip` → `satofre` |
+
+No Windows: extraia e **dê dois cliques no `satofre.exe`** — ele abre a TUI direto, sem terminal nem comandos. O banco (`satofre.db`) é criado/aberto ao lado do executável, então a pasta inteira é portátil (copie a pasta inteira para backup/mudar de PC).
+
+Para usar os comandos de CLI (importar CSV, lançar por linha de comando), abra o PowerShell ou Windows Terminal na pasta do exe.
+
+### Compilar do código
+
+Precisa de Rust (rustup): <https://rustup.rs>
+
+```bash
+git clone https://github.com/berntau/satofre.git
+cd satofre
+cargo build --release
+# binário em target/release/satofre (satofre.exe no Windows)
+```
+
+## Começando do zero
+
+```bash
+satofre account "Conta Corrente" --currency BRL
+satofre account "Carteira BTC" --kind btc
+satofre price 2026-01-10 350000              # BTC em BRL na data (opcional, mas necessário pro total em sats)
+satofre add 2026-01-05 "Salário" 5000.00 "Conta Corrente" Salário
+satofre add 2026-01-07 "Supermercado" -150.00 "Conta Corrente" Alimentação
+satofre balance
+satofre tui
+```
+
+Um arquivo de exemplo no formato aceito está em [`examples/exemplo.csv`](examples/exemplo.csv).
+
+## Importar do Valt
+
+O `satofre` importa o CSV exportado pelo app [Valt](https://github.com/btcdoomguy/valt) (`Exportar Transações`):
+
+```bash
+satofre import minhas-transacoes.csv
+```
+
+Contas e categorias são criadas automaticamente a partir do arquivo. O export do Valt não tem a flag de lançamentos excluídos, então ela é inferida pelo nome ("Saldo inicial…", "Aporte inicial…", "Consolidação…" etc.). No export do próprio `satofre` essa informação vai numa coluna `excluded`.
+
+## Comandos
+
+| Comando | O que faz |
+|---|---|
+| `account <nome> [--kind fiat\|btc] [--currency BRL]` | cria uma conta |
+| `add <data> <descrição> <valor> <conta> <categoria>` | lança uma transação (valor negativo = despesa) |
+| `balance` | saldo por conta + patrimônio em R$ e em sats |
+| `price <data> <btc_brl>` | cadastra/atualiza o preço do BTC em BRL numa data |
+| `import <arquivo.csv>` | importa CSV (formato Valt ou satofre) |
+| `export <arquivo.csv>` | exporta todas as transações (backup) |
+| `tui` | abre a interface no terminal |
+
+Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável). Rodar `satofre` sem comando nenhum abre a TUI.
+
+## TUI
+
+| Tecla | Ação |
+|---|---|
+| `q` / `Esc` | sair |
+| `Tab` / `←` `→` | trocar de aba |
+| `1` `2` `3` `4` | Resumo · Transações · Fixos · Ativos |
+| `↑` `↓` / `j` `k` | rolar seleção |
+| `PgUp` `PgDn` `Home` `End` | rolar |
+| `r` | recarregar do banco |
+
+Linhas em cinza na aba Transações são lançamentos **excluídos** (aportes iniciais e transferências entre carteiras — contam no saldo, não entram em receita/despesa).
+
+## Modelo de dados (SQLite)
+
+- `accounts` — nome, tipo (`fiat`/`btc`), moeda
+- `categories` — nome
+- `transactions` — data, descrição, categoria, conta, **valor inteiro**: centavos para fiat, sats para BTC; `excluded`
+- `prices` — data → BTC em BRL
+- `assets` — nome, tipo, quantidade, preço, moeda
+- `fixed_expenses` — nome, valor, dia, conta, categoria
+
+Dinheiro é sempre inteiro (`i64`) — nunca float.
+
+## Privacidade
+
+- 100% local e offline; sem rede, sem telemetria.
+- Seus dados são o arquivo `satofre.db` — faça backup copiando-o (ou com `satofre export`).
+- Criptografia em repouso está no roadmap (Argon2id + XChaCha20).
+
+## Roadmap
+
+- [x] Fase 0 — schema, import do CSV do Valt, saldos, TUI somente-leitura
+- [ ] Fase 1 — adicionar/editar/excluir pela TUI, filtros, despesas fixas (ocorrência mensal)
+- [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
+- [ ] Fase 3 — criptografia em repouso, backup/export
+- [ ] Fase 4 — cotação do BTC (opcional, desligável)
+
+## Licença
+
+MIT — veja [LICENSE](LICENSE).
