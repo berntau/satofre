@@ -2051,21 +2051,30 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
     // evolução (sparkline)
     let end_month = Local::now().format("%Y-%m").to_string();
     let series = report::monthly_series(app.conn, &end_month, 12).unwrap_or_default();
-    let data: Vec<u64> = series.iter().map(|r| r.value_cents.max(0) as u64).collect();
-    let title = if series.is_empty() {
-        "evolução · 12 meses (R$)".to_string()
+    let data: Vec<u64> = series
+        .iter()
+        .filter(|r| r.value_cents >= 0)
+        .map(|r| r.value_cents as u64)
+        .collect();
+    if data.len() < 2 {
+        let p = Paragraph::new(Span::styled(
+            "sem histórico de preços suficiente — cadastre com: satofre price AAAA-MM-DD valor",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("evolução · 12 meses (R$)"));
+        f.render_widget(p, cols[1]);
     } else {
-        format!(
+        let title = format!(
             "evolução · 12 meses (R$) · {} → {}",
             series.first().map(|r| r.month.as_str()).unwrap_or(""),
             series.last().map(|r| r.month.as_str()).unwrap_or("")
-        )
-    };
-    let spark = Sparkline::default()
-        .data(&data)
-        .style(Style::default().fg(ACCENT))
-        .block(panel_block(&title));
-    f.render_widget(spark, cols[1]);
+        );
+        let spark = Sparkline::default()
+            .data(&data)
+            .style(Style::default().fg(ACCENT))
+            .block(panel_block(&title));
+        f.render_widget(spark, cols[1]);
+    }
 }
 
 fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2658,12 +2667,28 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     lines.push(Line::from(vec![
         Span::styled("BTC no mês       ", Style::default().fg(MUTED)),
         Span::styled(
-            format!("+{} sats recebidos", fmt_int(mr.btc_in_sats)),
+            format!(
+                "+{} sats recebidos{}",
+                fmt_int(mr.btc_in_sats),
+                if price > 0.0 {
+                    format!(" (≈ {})", db::fmt_brl((mr.btc_in_sats as f64 / 1e8 * price * 100.0).round() as i64))
+                } else {
+                    String::new()
+                }
+            ),
             Style::default().fg(GREEN),
         ),
         Span::styled(" · ", Style::default().fg(DIM)),
         Span::styled(
-            format!("-{} sats enviados", fmt_int(mr.btc_out_sats)),
+            format!(
+                "-{} sats enviados{}",
+                fmt_int(mr.btc_out_sats),
+                if price > 0.0 {
+                    format!(" (≈ {})", db::fmt_brl((mr.btc_out_sats as f64 / 1e8 * price * 100.0).round() as i64))
+                } else {
+                    String::new()
+                }
+            ),
             Style::default().fg(RED),
         ),
     ]));
@@ -2728,10 +2753,20 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     let rows: Vec<Row> = series
         .iter()
         .map(|r| {
+            let v = if r.value_cents < 0 {
+                "—".to_string()
+            } else {
+                db::fmt_brl(r.value_cents)
+            };
+            let st = if r.btc_sats < 0 {
+                "—".to_string()
+            } else {
+                fmt_int(r.btc_sats)
+            };
             Row::new(vec![
                 Cell::from(Span::styled(r.month.clone(), Style::default().fg(MUTED))),
-                cell_r(db::fmt_brl(r.value_cents), Style::default().fg(TEXT)),
-                cell_r(fmt_int(r.btc_sats), Style::default().fg(ACCENT)),
+                cell_r(v, Style::default().fg(TEXT)),
+                cell_r(st, Style::default().fg(ACCENT)),
             ])
         })
         .collect();

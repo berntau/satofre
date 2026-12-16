@@ -222,7 +222,8 @@ pub fn ath_and_max(conn: &Connection) -> Result<AthInfo> {
             idx += 1;
         }
         let p = price_on(conn, &ds).unwrap_or(now_price);
-        let val = value_cents(cur.0, cur.1, p, assets);
+        // ativos não têm data de aquisição: ficam fora do histórico e entram só no valor de hoje
+        let val = value_cents(cur.0, cur.1, p, 0);
         if val > best_val {
             best_val = val;
             best_val_date = ds.clone();
@@ -238,7 +239,7 @@ pub fn ath_and_max(conn: &Connection) -> Result<AthInfo> {
     }
 
     let price_now = price_on(conn, &today.format("%Y-%m-%d").to_string()).unwrap_or(now_price);
-    let now_cents = value_cents(cur.0, cur.1, price_now, assets);
+    let now_cents = value_cents(cur.0, cur.1, price_now, 0) + assets;
     let now_sats = cur.1;
     let decline_pct = if best_val > 0 {
         (now_cents as f64 / best_val as f64 - 1.0) * 100.0
@@ -343,11 +344,30 @@ pub struct MonthRow {
     pub btc_sats: i64,
 }
 
+fn nearest_price(conn: &Connection, date: NaiveDate) -> Option<f64> {
+    // último preço cadastrado EM OU ANTES da data, desde que não seja velho demais (≤ 60 dias)
+    let mut stmt = conn.prepare("SELECT date, btc_brl FROM prices").ok()?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
+        .ok()?;
+    let mut best: Option<(i64, f64)> = None;
+    for (d, p) in rows.flatten() {
+        if let Ok(nd) = NaiveDate::parse_from_str(&d, "%Y-%m-%d") {
+            let diff = (date - nd).num_days();
+            if (0..=60).contains(&diff) && best.map(|(bd, _)| diff < bd).unwrap_or(true) {
+                best = Some((diff, p));
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// Série mensal: `value_cents = -1` e `btc_sats = -1` significam "sem dados" (mês futuro ou sem preço do BTC perto do fim do mês).
 pub fn monthly_series(conn: &Connection, end_month: &str, n: usize) -> Result<Vec<MonthRow>> {
     let pts = daily_points(conn)?;
-    let assets = assets_value_brl(conn).0;
+    let (assets, _) = assets_value_brl(conn);
     let today = Local::now().date_naive();
-    let today_s = today.format("%Y-%m-%d").to_string();
+    let cur_month = today.format("%Y-%m").to_string();
 
     let mut months: Vec<String> = Vec::new();
     let mut cur = end_month.to_string();
@@ -359,37 +379,43 @@ pub fn monthly_series(conn: &Connection, end_month: &str, n: usize) -> Result<Ve
 
     let mut out = Vec::new();
     for m in months {
-        // último dia do mês (ou hoje, se for o mês corrente)
         let first = NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d")
             .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        if first > today {
+            out.push(MonthRow {
+                month: m,
+                value_cents: -1,
+                btc_sats: -1,
+            });
+            continue;
+        }
         let next = first.checked_add_months(Months::new(1)).unwrap_or(first);
         let mut end = next.pred_opt().unwrap_or(first);
         if end > today {
             end = today;
         }
         let end_s = end.format("%Y-%m-%d").to_string();
-        if end_s.as_str() > today_s.as_str() {
-            // mês futuro: sem dados
-            out.push(MonthRow {
-                month: m,
-                value_cents: 0,
-                btc_sats: 0,
-            });
-            continue;
-        }
         let (fiat, sats) = pts
             .iter()
             .rev()
             .find(|p| p.date.as_str() <= end_s.as_str())
             .map(|p| (p.fiat_cents, p.btc_sats))
             .unwrap_or((0, 0));
-        let p = price_on(conn, &end_s).unwrap_or(0.0);
-        let val = value_cents(fiat, sats, p, assets);
-        out.push(MonthRow {
-            month: m,
-            value_cents: val,
-            btc_sats: sats,
-        });
+        match nearest_price(conn, end) {
+            Some(p) => {
+                let assets_incl = if m == cur_month { assets } else { 0 };
+                out.push(MonthRow {
+                    month: m,
+                    value_cents: value_cents(fiat, sats, p, assets_incl),
+                    btc_sats: sats,
+                });
+            }
+            None => out.push(MonthRow {
+                month: m,
+                value_cents: -1,
+                btc_sats: sats,
+            }),
+        }
     }
     Ok(out)
 }
