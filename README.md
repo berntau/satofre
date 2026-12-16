@@ -80,7 +80,9 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `price <data> <btc_brl>` | cadastra/atualiza o preço do BTC em BRL numa data |
 | `fx <moeda> <brl>` | câmbio para converter ativos em moeda estrangeira (ex.: `satofre fx USD 5.70`) |
 | `import <arquivo.csv>` | importa CSV (formato Valt ou satofre) |
-| `export <arquivo.csv>` | exporta todas as transações (backup) |
+| `export <arquivo.csv>` | exporta as transações em CSV |
+| `backup <arquivo.satofre>` | backup **criptografado** de tudo (contas, transações, perfis, ativos, preços) |
+| `restore <arquivo.satofre>` | restaura um backup (use `--db novo.db` ou `--force`) |
 | `tui` | abre a interface no terminal |
 
 Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável). Rodar `satofre` sem comando nenhum abre a TUI.
@@ -156,11 +158,28 @@ Tudo calculado localmente a partir das transações e da tabela de preços:
 
 Dinheiro é sempre inteiro (`i64`) — nunca float.
 
+## Backup criptografado (levar para outro PC)
+
+```bash
+satofre --db satofre.db backup meu-backup.satofre      # pede a senha (com confirmação)
+satofre --db novo.db restore meu-backup.satofre         # restaura/abre em outro PC
+```
+
+O arquivo `.satofre` contém **todas** as tabelas (contas, categorias, transações, preços,
+câmbios, ativos, despesas fixas, perfis de preço médio) em JSON, cifrado com
+**XChaCha20-Poly1305** e chave derivada da senha por **Argon2id** (19 MiB, 2 iterações).
+Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
+
+- Sem a senha o backup é irrecuperável — guarde-a bem.
+- Para restaurar sobre um banco que já tem dados, use `--force` (ele substitui tudo).
+- Em scripts: `--password <senha>` evita o prompt (cuidado: fica no histórico do shell).
+- O `satofre.db` local continua em texto claro; use o backup `.satofre` para transportar
+  com segurança entre máquinas (criptografia em repouso do banco local está no roadmap).
+
 ## Privacidade
 
 - 100% local e offline; sem rede, sem telemetria.
-- Seus dados são o arquivo `satofre.db` — faça backup copiando-o (ou com `satofre export`).
-- Criptografia em repouso está no roadmap (Argon2id + XChaCha20).
+- Seus dados são o arquivo `satofre.db` — faça `satofre backup` com regularidade.
 
 ## Roadmap
 
@@ -169,7 +188,8 @@ Dinheiro é sempre inteiro (`i64`) — nunca float.
 - [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
 - [x] Fase 3 — Ativos e Preço Médio (perfis com compras/vendas em sats e resultado)
 - [x] Fase 4 — Relatórios (patrimônio, máxima histórica, stack máximo, mês, categorias, evolução)
-- [ ] Fase 5 — criptografia em repouso, backup/export, cotação opcional
+- [x] Backup criptografado (`.satofre`, Argon2id + XChaCha20-Poly1305) com export/restore
+- [ ] Fase 5 — criptografia do banco local, cotação opcional do BTC
 
 ## Estrutura
 

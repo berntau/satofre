@@ -1,3 +1,4 @@
+mod backup;
 mod db;
 mod import;
 mod report;
@@ -47,6 +48,23 @@ enum Cmd {
     Price { date: String, btc_brl: f64 },
     /// Define a taxa de câmbio de uma moeda para BRL (ex.: satofre fx USD 5.70)
     Fx { currency: String, brl: f64 },
+    /// Cria um backup criptografado de todos os dados (para levar a outro PC)
+    Backup {
+        file: String,
+        /// Senha do backup (se omitida, pergunta no terminal)
+        #[arg(long)]
+        password: Option<String>,
+    },
+    /// Restaura um backup criptografado, substituindo os dados do banco
+    Restore {
+        file: String,
+        /// Senha do backup (se omitida, pergunta no terminal)
+        #[arg(long)]
+        password: Option<String>,
+        /// Sobrescreve um banco que já tem dados
+        #[arg(long)]
+        force: bool,
+    },
     /// Abre a TUI
     Tui,
 }
@@ -133,6 +151,37 @@ fn main() -> Result<()> {
         Cmd::Fx { currency, brl } => {
             db::set_fx(&conn, &currency, brl)?;
             println!("câmbio {currency} = R$ {brl:.4}");
+        }
+        Cmd::Backup { file, password } => {
+            let (pw, confirm) = match password {
+                Some(p) => (p, false),
+                None => (rpassword::prompt_password("Senha do backup: ")?, true),
+            };
+            if pw.is_empty() {
+                anyhow::bail!("senha vazia não é permitida");
+            }
+            if confirm {
+                let pw2 = rpassword::prompt_password("Repita a senha: ")?;
+                if pw != pw2 {
+                    anyhow::bail!("as senhas não conferem");
+                }
+            }
+            let n = backup::backup(&conn, &file, &pw)?;
+            println!("backup criptografado criado: {file} ({n} tabelas, Argon2id + XChaCha20-Poly1305)");
+        }
+        Cmd::Restore { file, password, force } => {
+            if !force && backup::has_data(&conn)? {
+                anyhow::bail!(
+                    "o banco '{db_path}' já tem dados — use --force para sobrescrever ou aponte --db para um banco novo"
+                );
+            }
+            let pw = match password {
+                Some(p) => p,
+                None => rpassword::prompt_password("Senha do backup: ")?,
+            };
+            let summary = backup::restore(&conn, &file, &pw)?;
+            println!("backup restaurado em '{db_path}': {summary}");
+            print_balance(&conn)?;
         }
         Cmd::Tui => tui::run(&mut conn)?,
     }
