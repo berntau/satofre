@@ -100,6 +100,9 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `a` / `e` / `d` | Fixos | nova despesa fixa · editar · excluir |
 | `Enter` / `p` | Fixos | lançar o pagamento do mês (abre a transação pré-preenchida) ou desfazer |
 | `[` / `]` | Fixos | mês anterior / próximo mês |
+| `a` / `e` / `p` / `d` | Ativos | novo ativo · editar · atualizar preço · excluir |
+| `a` / `e` / `d` / `Enter` | Preço Médio | novo perfil · renomear · excluir · abrir perfil (linhas) |
+| `a` / `e` / `d` / `Esc` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
@@ -114,6 +117,16 @@ Na aba **Fixos** cada despesa tem uma ocorrência por mês (`[`/`]` navega entre
 categoria) — ao salvar ela fica **vinculada** (`fixed_expense_id` + `fixed_ref = YYYY-MM`) e a
 ocorrência vira `● PAGO`. `Enter` numa ocorrência paga pergunta se quer desfazer. Parcelamentos
 terminam desmarcando **Ativa** na edição (o histórico continua).
+
+### Ativos e Preço Médio
+
+**Ativos** (aba 4): cadastre ações, ETFs, cripto etc. com quantidade, preço e moeda; `p` atualiza
+o preço rapidamente. O título soma o valor por moeda.
+
+**Preço Médio** (aba 5): crie um perfil (ex.: `Bitcoin`) e cadastre as linhas — Compra, Venda ou
+Posição inicial — com data, quantidade em sats e valor em R$. O perfil calcula sozinho (regra da
+média ponderada): sats, custo total, preço médio em R$/BTC e o resultado contra o último preço
+cadastrado em `satofre price`.
 
 ## Modelo de dados (SQLite)
 
@@ -137,8 +150,9 @@ Dinheiro é sempre inteiro (`i64`) — nunca float.
 - [x] Fase 0 — schema, import do CSV do Valt, saldos, TUI somente-leitura
 - [x] Fase 1 — CRUD pela TUI (despesa/receita/transferência), contas, categorias, filtros e busca
 - [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
-- [ ] Fase 3 — criptografia em repouso, backup/export
-- [ ] Fase 4 — cotação do BTC (opcional, desligável)
+- [x] Fase 3 — Ativos e Preço Médio (perfis com compras/vendas em sats e resultado)
+- [ ] Fase 4 — Relatórios (patrimônio, totais do mês, por categoria, ATH, stack máximo)
+- [ ] Fase 5 — criptografia em repouso, backup/export, cotação opcional
 
 ## Estrutura
 

@@ -69,6 +69,20 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
       category_id INTEGER REFERENCES categories(id),
       enabled INTEGER NOT NULL DEFAULT 1
     );
+    CREATE TABLE IF NOT EXISTS profiles(
+      id INTEGER PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL,
+      visible INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE TABLE IF NOT EXISTS profile_lines(
+      id INTEGER PRIMARY KEY,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id),
+      kind TEXT NOT NULL DEFAULT 'buy',   -- buy | sell | setup
+      date TEXT NOT NULL,
+      quantity INTEGER NOT NULL,          -- sats
+      amount INTEGER NOT NULL,            -- centavos de BRL (total pago/recebido)
+      comment TEXT NOT NULL DEFAULT ''
+    );
     "#,
     )?;
     // migrações para bancos criados em versões anteriores
@@ -311,6 +325,7 @@ pub fn fmt_amount(kind: &str, amount: i64) -> String {
 
 #[derive(Debug, Clone)]
 pub struct AssetRow {
+    pub id: i64,
     pub name: String,
     pub kind: String,
     pub quantity: f64,
@@ -319,17 +334,152 @@ pub struct AssetRow {
 }
 
 pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
-    let mut stmt = conn.prepare("SELECT name, kind, quantity, price, currency FROM assets ORDER BY name")?;
+    let mut stmt = conn.prepare("SELECT id, name, kind, quantity, price, currency FROM assets ORDER BY name")?;
     let rows = stmt.query_map([], |r| {
         Ok(AssetRow {
-            name: r.get(0)?,
-            kind: r.get(1)?,
-            quantity: r.get(2)?,
-            price: r.get(3)?,
-            currency: r.get(4)?,
+            id: r.get(0)?,
+            name: r.get(1)?,
+            kind: r.get(2)?,
+            quantity: r.get(3)?,
+            price: r.get(4)?,
+            currency: r.get(5)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub fn insert_asset(
+    conn: &Connection,
+    name: &str,
+    kind: &str,
+    quantity: f64,
+    price: f64,
+    currency: &str,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO assets(name, kind, quantity, price, currency) VALUES (?1,?2,?3,?4,?5)",
+        params![name, kind, quantity, price, currency],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_asset(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    kind: &str,
+    quantity: f64,
+    price: f64,
+    currency: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE assets SET name=?1, kind=?2, quantity=?3, price=?4, currency=?5 WHERE id=?6",
+        params![name, kind, quantity, price, currency, id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_asset(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM assets WHERE id=?1", [id])?;
+    Ok(())
+}
+
+// ---------------- perfis de preço médio ----------------
+
+#[derive(Debug, Clone)]
+pub struct Profile {
+    pub id: i64,
+    pub name: String,
+}
+
+pub fn profiles(conn: &Connection) -> Result<Vec<Profile>> {
+    let mut stmt = conn.prepare("SELECT id, name FROM profiles ORDER BY name")?;
+    let rows = stmt.query_map([], |r| Ok(Profile { id: r.get(0)?, name: r.get(1)? }))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub fn insert_profile(conn: &Connection, name: &str) -> Result<i64> {
+    conn.execute("INSERT INTO profiles(name) VALUES (?1)", [name])?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_profile(conn: &Connection, id: i64, name: &str) -> Result<()> {
+    conn.execute("UPDATE profiles SET name=?1 WHERE id=?2", params![name, id])?;
+    Ok(())
+}
+
+pub fn delete_profile(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM profile_lines WHERE profile_id=?1", [id])?;
+    conn.execute("DELETE FROM profiles WHERE id=?1", [id])?;
+    Ok(())
+}
+
+#[derive(Debug, Clone)]
+pub struct ProfileLine {
+    pub id: i64,
+    pub profile_id: i64,
+    pub kind: String,
+    pub date: String,
+    pub quantity: i64,
+    pub amount: i64,
+    pub comment: String,
+}
+
+pub fn profile_lines(conn: &Connection, profile_id: i64) -> Result<Vec<ProfileLine>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, profile_id, kind, date, quantity, amount, comment
+         FROM profile_lines WHERE profile_id=?1 ORDER BY date, id",
+    )?;
+    let rows = stmt.query_map([profile_id], |r| {
+        Ok(ProfileLine {
+            id: r.get(0)?,
+            profile_id: r.get(1)?,
+            kind: r.get(2)?,
+            date: r.get(3)?,
+            quantity: r.get(4)?,
+            amount: r.get(5)?,
+            comment: r.get(6)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub fn insert_line(
+    conn: &Connection,
+    profile_id: i64,
+    kind: &str,
+    date: &str,
+    quantity: i64,
+    amount: i64,
+    comment: &str,
+) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO profile_lines(profile_id, kind, date, quantity, amount, comment)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        params![profile_id, kind, date, quantity, amount, comment],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_line(
+    conn: &Connection,
+    id: i64,
+    kind: &str,
+    date: &str,
+    quantity: i64,
+    amount: i64,
+    comment: &str,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE profile_lines SET kind=?1, date=?2, quantity=?3, amount=?4, comment=?5 WHERE id=?6",
+        params![kind, date, quantity, amount, comment, id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_line(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM profile_lines WHERE id=?1", [id])?;
+    Ok(())
 }
 
 // ---------------- despesas fixas ----------------

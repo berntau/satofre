@@ -132,11 +132,64 @@ struct FixedForm {
     error: Option<String>,
 }
 
+const ASSET_KINDS: [&str; 5] = ["Ação", "ETF", "Cripto", "Commodity", "Outro"];
+const LINE_KIND_IDS: [&str; 3] = ["buy", "sell", "setup"];
+
+fn line_kind_idx(k: &str) -> usize {
+    match k {
+        "sell" => 1,
+        "setup" => 2,
+        _ => 0,
+    }
+}
+fn line_kind_label(k: &str) -> &'static str {
+    match k {
+        "sell" => "Venda",
+        "setup" => "Posição inicial",
+        _ => "Compra",
+    }
+}
+fn asset_kind_idx(k: &str) -> usize {
+    ASSET_KINDS.iter().position(|x| *x == k).unwrap_or(4)
+}
+
+struct AssetForm {
+    editing_id: Option<i64>,
+    name: String,
+    kind_idx: usize,
+    quantity: String,
+    price: String,
+    currency: String,
+    focus: usize,
+    error: Option<String>,
+}
+
+struct ProfileForm {
+    editing_id: Option<i64>,
+    name: String,
+    error: Option<String>,
+}
+
+struct LineForm {
+    editing_id: Option<i64>,
+    profile_id: i64,
+    kind_idx: usize,
+    date: String,
+    quantity: String,
+    amount: String,
+    comment: String,
+    focus: usize,
+    error: Option<String>,
+}
+
 #[derive(Clone)]
 enum DeleteAction {
     Tx { id: i64, pair_id: Option<i64> },
     Fixed { id: i64 },
     Unlink { tx_id: i64 },
+    Asset { id: i64 },
+    Profile { id: i64 },
+    Line { id: i64 },
 }
 
 enum Mode {
@@ -144,6 +197,9 @@ enum Mode {
     TxForm(Box<TxForm>),
     AccForm(AccForm),
     FixedForm(Box<FixedForm>),
+    AssetForm(Box<AssetForm>),
+    ProfileForm(Box<ProfileForm>),
+    LineForm(Box<LineForm>),
     ConfirmDelete {
         label: String,
         action: DeleteAction,
@@ -165,6 +221,9 @@ struct App<'a> {
     fixed: Vec<db::FixedRow>,
     fixed_paid: HashMap<i64, i64>,
     fixed_month: String,
+    profiles: Vec<db::Profile>,
+    prof_lines: Vec<db::ProfileLine>,
+    profile_open: Option<i64>,
     price: Option<f64>,
     mode: Mode,
     f_account: Option<i64>,
@@ -189,6 +248,9 @@ impl<'a> App<'a> {
             fixed: vec![],
             fixed_paid: HashMap::new(),
             fixed_month: Local::now().format("%Y-%m").to_string(),
+            profiles: vec![],
+            prof_lines: vec![],
+            profile_open: None,
             price: None,
             mode: Mode::Normal,
             f_account: None,
@@ -208,6 +270,17 @@ impl<'a> App<'a> {
         self.assets = db::assets(self.conn)?;
         self.fixed = db::fixed_expenses(self.conn)?;
         self.fixed_paid = db::fixed_paid_map(self.conn, &self.fixed_month)?;
+        self.profiles = db::profiles(self.conn)?;
+        if let Some(pid) = self.profile_open {
+            if self.profiles.iter().any(|p| p.id == pid) {
+                self.prof_lines = db::profile_lines(self.conn, pid)?;
+            } else {
+                self.profile_open = None;
+                self.prof_lines.clear();
+            }
+        } else {
+            self.prof_lines.clear();
+        }
         self.price = db::latest_price(self.conn, "9999-12-31")?;
         self.apply_filters();
         Ok(())
@@ -244,6 +317,13 @@ impl<'a> App<'a> {
             1 => self.view.len(),
             2 => self.fixed.len(),
             3 => self.assets.len(),
+            4 => {
+                if self.profile_open.is_some() {
+                    self.prof_lines.len()
+                } else {
+                    self.profiles.len()
+                }
+            }
             _ => self.accounts.len(),
         }
     }
@@ -380,6 +460,60 @@ impl<'a> App<'a> {
         tf
     }
 
+    fn new_asset_form(&self) -> AssetForm {
+        AssetForm {
+            editing_id: None,
+            name: String::new(),
+            kind_idx: 0,
+            quantity: String::new(),
+            price: String::new(),
+            currency: "USD".into(),
+            focus: 0,
+            error: None,
+        }
+    }
+
+    fn asset_form_from(&self, a: &db::AssetRow) -> AssetForm {
+        AssetForm {
+            editing_id: Some(a.id),
+            name: a.name.clone(),
+            kind_idx: asset_kind_idx(&a.kind),
+            quantity: trim_float(a.quantity),
+            price: trim_float(a.price),
+            currency: a.currency.clone(),
+            focus: 0,
+            error: None,
+        }
+    }
+
+    fn new_line_form(&self, profile_id: i64) -> LineForm {
+        LineForm {
+            editing_id: None,
+            profile_id,
+            kind_idx: 0,
+            date: Local::now().format("%Y-%m-%d").to_string(),
+            quantity: String::new(),
+            amount: String::new(),
+            comment: String::new(),
+            focus: 0,
+            error: None,
+        }
+    }
+
+    fn line_form_from(&self, l: &db::ProfileLine) -> LineForm {
+        LineForm {
+            editing_id: Some(l.id),
+            profile_id: l.profile_id,
+            kind_idx: line_kind_idx(&l.kind),
+            date: l.date.clone(),
+            quantity: l.quantity.to_string(),
+            amount: format!("{:.2}", l.amount as f64 / 100.0),
+            comment: l.comment.clone(),
+            focus: 0,
+            error: None,
+        }
+    }
+
     fn acc_index_of(&self, account_id: i64) -> usize {
         self.accounts_lite
             .iter()
@@ -476,7 +610,12 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             match k.code {
                 KeyCode::Char('q') => quit = true,
                 KeyCode::Esc => {
-                    if app.has_filter() {
+                    if app.tab == 4 && app.profile_open.is_some() {
+                        app.profile_open = None;
+                        app.prof_lines.clear();
+                        app.sel = 0;
+                        app.offset = 0;
+                    } else if app.has_filter() {
                         app.f_account = None;
                         app.f_category = None;
                         app.f_search.clear();
@@ -485,15 +624,16 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     }
                 }
                 KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
-                    app.set_tab((app.tab + 1) % 4)
+                    app.set_tab((app.tab + 1) % 5)
                 }
                 KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
-                    app.set_tab((app.tab + 3) % 4)
+                    app.set_tab((app.tab + 4) % 5)
                 }
                 KeyCode::Char('1') => app.set_tab(0),
                 KeyCode::Char('2') => app.set_tab(1),
                 KeyCode::Char('3') => app.set_tab(2),
                 KeyCode::Char('4') => app.set_tab(3),
+                KeyCode::Char('5') => app.set_tab(4),
                 KeyCode::Down | KeyCode::Char('j') => app.move_sel(1),
                 KeyCode::Up | KeyCode::Char('k') => app.move_sel(-1),
                 KeyCode::PageDown => app.move_sel(10),
@@ -510,6 +650,18 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                             app.message = Some("crie uma conta primeiro (tecla n)".into());
                         } else {
                             next = Mode::FixedForm(Box::new(app.new_fixed_form()));
+                        }
+                    } else if app.tab == 3 {
+                        next = Mode::AssetForm(Box::new(app.new_asset_form()));
+                    } else if app.tab == 4 {
+                        if let Some(pid) = app.profile_open {
+                            next = Mode::LineForm(Box::new(app.new_line_form(pid)));
+                        } else {
+                            next = Mode::ProfileForm(Box::new(ProfileForm {
+                                editing_id: None,
+                                name: String::new(),
+                                error: None,
+                            }));
                         }
                     } else if app.accounts_lite.is_empty() {
                         app.message = Some("crie uma conta primeiro (tecla n na aba Resumo)".into());
@@ -568,6 +720,72 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         } else {
                             next = Mode::TxForm(Box::new(app.fixed_payment_form(&f)));
                         }
+                    }
+                }
+                KeyCode::Char('e') | KeyCode::Char('p') if app.tab == 3 => {
+                    if let Some(a) = app.assets.get(app.sel).cloned() {
+                        let mut f = app.asset_form_from(&a);
+                        if k.code == KeyCode::Char('p') {
+                            f.focus = 3;
+                        }
+                        next = Mode::AssetForm(Box::new(f));
+                    }
+                }
+                KeyCode::Char('d') if app.tab == 3 => {
+                    if let Some(a) = app.assets.get(app.sel).cloned() {
+                        next = Mode::ConfirmDelete {
+                            label: format!(
+                                "Ativo '{}' ({:.6} × {:.2} {})?",
+                                trunc(&a.name, 24),
+                                a.quantity,
+                                a.price,
+                                a.currency
+                            ),
+                            action: DeleteAction::Asset { id: a.id },
+                        };
+                    }
+                }
+                KeyCode::Enter if app.tab == 4 && app.profile_open.is_none() => {
+                    if let Some(p) = app.profiles.get(app.sel).cloned() {
+                        app.profile_open = Some(p.id);
+                        app.prof_lines = db::profile_lines(app.conn, p.id)?;
+                        app.sel = 0;
+                        app.offset = 0;
+                    }
+                }
+                KeyCode::Char('e') if app.tab == 4 && app.profile_open.is_none() => {
+                    if let Some(p) = app.profiles.get(app.sel).cloned() {
+                        next = Mode::ProfileForm(Box::new(ProfileForm {
+                            editing_id: Some(p.id),
+                            name: p.name.clone(),
+                            error: None,
+                        }));
+                    }
+                }
+                KeyCode::Char('d') if app.tab == 4 && app.profile_open.is_none() => {
+                    if let Some(p) = app.profiles.get(app.sel).cloned() {
+                        next = Mode::ConfirmDelete {
+                            label: format!("Perfil '{}' e todas as suas linhas?", trunc(&p.name, 28)),
+                            action: DeleteAction::Profile { id: p.id },
+                        };
+                    }
+                }
+                KeyCode::Char('e') if app.tab == 4 && app.profile_open.is_some() => {
+                    if let Some(l) = app.prof_lines.get(app.sel).cloned() {
+                        next = Mode::LineForm(Box::new(app.line_form_from(&l)));
+                    }
+                }
+                KeyCode::Char('d') if app.tab == 4 && app.profile_open.is_some() => {
+                    if let Some(l) = app.prof_lines.get(app.sel).cloned() {
+                        next = Mode::ConfirmDelete {
+                            label: format!(
+                                "Linha {} de {} ({})?",
+                                line_kind_label(&l.kind),
+                                l.date,
+                                fmt_int(l.quantity)
+                            ),
+                            action: DeleteAction::Line { id: l.id },
+                        };
                     }
                 }
                 KeyCode::Char('e') | KeyCode::Enter if app.tab == 1 => {
@@ -826,6 +1044,180 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             }
             Ok(false)
         }
+        Mode::AssetForm(mut f) => {
+            let mut keep = true;
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down => {
+                    f.focus = (f.focus + 1) % 5;
+                    f.error = None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    f.focus = (f.focus + 4) % 5;
+                    f.error = None;
+                }
+                KeyCode::Enter => match save_asset_form(app, &mut f) {
+                    Ok(msg) => {
+                        app.message = Some(msg);
+                        keep = false;
+                    }
+                    Err(e) => f.error = Some(e.to_string()),
+                },
+                KeyCode::Left | KeyCode::Right if f.focus == 1 => {
+                    let d = if k.code == KeyCode::Right { 1 } else { -1 };
+                    let n = ASSET_KINDS.len() as i32;
+                    f.kind_idx = ((f.kind_idx as i32 + d).rem_euclid(n)) as usize;
+                }
+                KeyCode::Char(' ') => match f.focus {
+                    0 => f.name.push(' '),
+                    1 => f.kind_idx = (f.kind_idx + 1) % ASSET_KINDS.len(),
+                    _ => {}
+                },
+                KeyCode::Backspace => match f.focus {
+                    0 => {
+                        f.name.pop();
+                    }
+                    2 => {
+                        f.quantity.pop();
+                    }
+                    3 => {
+                        f.price.pop();
+                    }
+                    4 => {
+                        f.currency.pop();
+                    }
+                    _ => {}
+                },
+                KeyCode::Char(c) => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
+                        if c == 'u' {
+                            match f.focus {
+                                0 => f.name.clear(),
+                                2 => f.quantity.clear(),
+                                3 => f.price.clear(),
+                                4 => f.currency.clear(),
+                                _ => {}
+                            }
+                        }
+                    } else if !c.is_control() {
+                        match f.focus {
+                            0 => f.name.push(c),
+                            2 => f.quantity.push(c),
+                            3 => f.price.push(c),
+                            4 => f.currency.push(c),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::AssetForm(f);
+            }
+            Ok(false)
+        }
+        Mode::ProfileForm(mut f) => {
+            let mut keep = true;
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Enter => match save_profile_form(app, &mut f) {
+                    Ok(msg) => {
+                        app.message = Some(msg);
+                        keep = false;
+                    }
+                    Err(e) => f.error = Some(e.to_string()),
+                },
+                KeyCode::Backspace => {
+                    f.name.pop();
+                }
+                KeyCode::Char(c) => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
+                        if c == 'u' {
+                            f.name.clear();
+                        }
+                    } else if !c.is_control() {
+                        f.name.push(c);
+                    }
+                }
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::ProfileForm(f);
+            }
+            Ok(false)
+        }
+        Mode::LineForm(mut f) => {
+            let mut keep = true;
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down => {
+                    f.focus = (f.focus + 1) % 5;
+                    f.error = None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    f.focus = (f.focus + 4) % 5;
+                    f.error = None;
+                }
+                KeyCode::Enter => match save_line_form(app, &mut f) {
+                    Ok(msg) => {
+                        app.message = Some(msg);
+                        keep = false;
+                    }
+                    Err(e) => f.error = Some(e.to_string()),
+                },
+                KeyCode::Left | KeyCode::Right if f.focus == 1 => {
+                    let d = if k.code == KeyCode::Right { 1 } else { -1 };
+                    f.kind_idx = ((f.kind_idx as i32 + d).rem_euclid(3)) as usize;
+                }
+                KeyCode::Char(' ') => match f.focus {
+                    0 => f.date.push(' '),
+                    1 => f.kind_idx = (f.kind_idx + 1) % 3,
+                    4 => f.comment.push(' '),
+                    _ => {}
+                },
+                KeyCode::Backspace => match f.focus {
+                    0 => {
+                        f.date.pop();
+                    }
+                    2 => {
+                        f.quantity.pop();
+                    }
+                    3 => {
+                        f.amount.pop();
+                    }
+                    4 => {
+                        f.comment.pop();
+                    }
+                    _ => {}
+                },
+                KeyCode::Char(c) => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
+                        if c == 'u' {
+                            match f.focus {
+                                0 => f.date.clear(),
+                                2 => f.quantity.clear(),
+                                3 => f.amount.clear(),
+                                4 => f.comment.clear(),
+                                _ => {}
+                            }
+                        }
+                    } else if !c.is_control() {
+                        match f.focus {
+                            0 => f.date.push(c),
+                            2 => f.quantity.push(c),
+                            3 => f.amount.push(c),
+                            4 => f.comment.push(c),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::LineForm(f);
+            }
+            Ok(false)
+        }
         Mode::ConfirmDelete { label, action } => {
             match k.code {
                 KeyCode::Char('s') | KeyCode::Char('y') | KeyCode::Char('S') | KeyCode::Char('Y') => {
@@ -845,6 +1237,18 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         DeleteAction::Unlink { tx_id } => {
                             db::delete_tx(app.conn, tx_id)?;
                             app.message = Some("pagamento desfeito — ocorrência voltou a pendente".into());
+                        }
+                        DeleteAction::Asset { id } => {
+                            db::delete_asset(app.conn, id)?;
+                            app.message = Some("ativo excluído".into());
+                        }
+                        DeleteAction::Profile { id } => {
+                            db::delete_profile(app.conn, id)?;
+                            app.message = Some("perfil excluído".into());
+                        }
+                        DeleteAction::Line { id } => {
+                            db::delete_line(app.conn, id)?;
+                            app.message = Some("linha excluída".into());
                         }
                     }
                     app.reload()?;
@@ -1116,6 +1520,126 @@ fn save_fixed_form(app: &mut App, f: &mut FixedForm) -> Result<String> {
     Ok(format!("despesa fixa salva: {name}"))
 }
 
+fn save_asset_form(app: &mut App, f: &mut AssetForm) -> Result<String> {
+    let name = f.name.trim().to_string();
+    if name.is_empty() {
+        anyhow::bail!("nome vazio");
+    }
+    let quantity: f64 = f
+        .quantity
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .map_err(|_| anyhow::anyhow!("quantidade inválida (ex.: 2.1909)"))?;
+    if quantity < 0.0 || !quantity.is_finite() {
+        anyhow::bail!("quantidade inválida");
+    }
+    let price: f64 = f
+        .price
+        .trim()
+        .replace(',', ".")
+        .parse()
+        .map_err(|_| anyhow::anyhow!("preço inválido (ex.: 70.42)"))?;
+    if price < 0.0 || !price.is_finite() {
+        anyhow::bail!("preço inválido");
+    }
+    let currency = f.currency.trim().to_uppercase();
+    if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
+        anyhow::bail!("moeda inválida (3 letras, ex.: USD)");
+    }
+    let kind = ASSET_KINDS[f.kind_idx.min(ASSET_KINDS.len() - 1)];
+    if let Some(id) = f.editing_id {
+        db::update_asset(app.conn, id, &name, kind, quantity, price, &currency)?;
+    } else {
+        db::insert_asset(app.conn, &name, kind, quantity, price, &currency)?;
+    }
+    app.reload()?;
+    Ok(format!("ativo salvo: {name}"))
+}
+
+fn save_profile_form(app: &mut App, f: &mut ProfileForm) -> Result<String> {
+    let name = f.name.trim().to_string();
+    if name.is_empty() {
+        anyhow::bail!("nome vazio");
+    }
+    if let Some(id) = f.editing_id {
+        db::update_profile(app.conn, id, &name)?;
+    } else {
+        db::insert_profile(app.conn, &name)?;
+    }
+    app.reload()?;
+    Ok(format!("perfil salvo: {name}"))
+}
+
+fn save_line_form(app: &mut App, f: &mut LineForm) -> Result<String> {
+    let date = f.date.trim().to_string();
+    if NaiveDate::parse_from_str(&date, "%Y-%m-%d").is_err() {
+        anyhow::bail!("data inválida — use AAAA-MM-DD");
+    }
+    let qty: i64 = f
+        .quantity
+        .trim()
+        .replace('.', "")
+        .parse()
+        .map_err(|_| anyhow::anyhow!("quantidade inválida (em sats, só números)"))?;
+    if qty <= 0 {
+        anyhow::bail!("quantidade deve ser > 0");
+    }
+    let amount = parse_amount(&f.amount).ok_or_else(|| anyhow::anyhow!("valor inválido (ex.: 100.00)"))?;
+    let cents = (amount * 100.0).round() as i64;
+    let kind = LINE_KIND_IDS[f.kind_idx.min(2)];
+    let comment = f.comment.trim().to_string();
+    if let Some(id) = f.editing_id {
+        db::update_line(app.conn, id, kind, &date, qty, cents, &comment)?;
+    } else {
+        db::insert_line(app.conn, f.profile_id, kind, &date, qty, cents, &comment)?;
+    }
+    app.reload()?;
+    Ok("linha salva".into())
+}
+
+fn fmt_int(n: i64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    let len = s.len();
+    for (i, ch) in s.chars().enumerate() {
+        if i > 0 && (len - i) % 3 == 0 {
+            out.push('.');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn trim_float(v: f64) -> String {
+    let s = format!("{:.8}", v);
+    let s = s.trim_end_matches('0').trim_end_matches('.');
+    if s.is_empty() { "0".into() } else { s.to_string() }
+}
+
+fn profile_summary(lines: &[db::ProfileLine]) -> (i64, i64, f64) {
+    let mut qty = 0i64;
+    let mut cost = 0i64;
+    for l in lines {
+        match l.kind.as_str() {
+            "sell" => {
+                if qty > 0 {
+                    let avg = cost as f64 / qty as f64;
+                    let q = l.quantity.min(qty);
+                    cost -= (avg * q as f64).round() as i64;
+                    qty -= q;
+                }
+            }
+            _ => {
+                qty += l.quantity;
+                cost += l.amount;
+            }
+        }
+    }
+    let avg_cents_per_btc = if qty > 0 { cost as f64 / qty as f64 * 1e8 } else { 0.0 };
+    (qty, cost, avg_cents_per_btc)
+}
+
 fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     let chunks = Layout::vertical([
@@ -1125,7 +1649,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     ])
     .split(area);
 
-    let titles = ["1 Resumo", "2 Transações", "3 Fixos", "4 Ativos"];
+    let titles = ["1 Resumo", "2 Transações", "3 Fixos", "4 Ativos", "5 Preço Médio"];
     let tabs = Tabs::new(titles.iter().map(|t| Line::from(*t)).collect::<Vec<_>>())
         .select(app.tab)
         .style(Style::default().fg(Color::Gray))
@@ -1142,7 +1666,8 @@ fn draw(f: &mut Frame, app: &mut App) {
         0 => draw_dashboard(f, app, chunks[1]),
         1 => draw_transactions(f, app, chunks[1]),
         2 => draw_fixed(f, app, chunks[1]),
-        _ => draw_assets(f, app, chunks[1]),
+        3 => draw_assets(f, app, chunks[1]),
+        _ => draw_profiles(f, app, chunks[1]),
     }
 
     // modal / popups
@@ -1150,6 +1675,9 @@ fn draw(f: &mut Frame, app: &mut App) {
         Mode::TxForm(fm) => draw_tx_form(f, app, fm),
         Mode::AccForm(fm) => draw_acc_form(f, fm),
         Mode::FixedForm(fm) => draw_fixed_form(f, app, fm),
+        Mode::AssetForm(fm) => draw_asset_form(f, app, fm),
+        Mode::ProfileForm(fm) => draw_profile_form(f, fm),
+        Mode::LineForm(fm) => draw_line_form(f, fm),
         Mode::ConfirmDelete { label, .. } => {
             let area = centered_rect(f.area(), 60, 7);
             f.render_widget(Clear, area);
@@ -1175,6 +1703,15 @@ fn draw(f: &mut Frame, app: &mut App) {
         }
         Mode::Normal if app.tab == 2 => {
             "a nova fixa · e editar · d excluir · Enter/p pagar ou desfazer · [ ] mudar mês · Tab abas · q sair"
+        }
+        Mode::Normal if app.tab == 3 => {
+            "a novo ativo · e editar · p preço · d excluir · Tab abas · q sair"
+        }
+        Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
+            "a nova linha · e editar · d excluir · Esc voltar aos perfis · Tab abas · q sair"
+        }
+        Mode::Normal if app.tab == 4 => {
+            "a novo perfil · e renomear · d excluir · Enter abrir · Tab abas · q sair"
         }
         Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · Tab abas · q sair",
         Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · q sair",
@@ -1424,13 +1961,40 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
+    let visible = area.height.saturating_sub(3) as usize;
+    if app.sel < app.offset {
+        app.offset = app.sel;
+    }
+    if visible > 1 && app.sel >= app.offset + visible - 1 {
+        app.offset = app.sel + 2 - visible;
+    }
+    let mut totals: Vec<(String, f64)> = Vec::new();
+    for a in &app.assets {
+        let v = a.quantity * a.price;
+        if let Some(t) = totals.iter_mut().find(|(c, _)| *c == a.currency) {
+            t.1 += v;
+        } else {
+            totals.push((a.currency.clone(), v));
+        }
+    }
+    let tot_txt = totals
+        .iter()
+        .map(|(c, v)| format!("{c} {v:.2}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let title = if tot_txt.is_empty() {
+        "Ativos".to_string()
+    } else {
+        format!("Ativos · {tot_txt}")
+    };
     if app.assets.is_empty() {
-        let p = Paragraph::new("Nenhum ativo cadastrado ainda.")
-            .block(Block::default().borders(Borders::ALL).title("Ativos"))
-            .wrap(Wrap { trim: true });
+        let p = Paragraph::new("Nenhum ativo cadastrado — tecle a para adicionar (ações, cripto, ETF...).")
+            .block(Block::default().borders(Borders::ALL).title(title));
         f.render_widget(p, area);
         return;
     }
+    let header = Row::new(vec!["Ativo", "Tipo", "Qtd", "Preço", "Valor"])
+        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let rows: Vec<Row> = app
         .assets
         .iter()
@@ -1438,9 +2002,10 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
             Row::new(vec![
                 Cell::from(a.name.clone()),
                 Cell::from(a.kind.clone()),
-                Cell::from(format!("{:.8}", a.quantity)),
+                Cell::from(trim_float(a.quantity)),
                 Cell::from(format!("{} {:.2}", a.currency, a.price)),
-                Cell::from(format!("{} {:.2}", a.currency, a.quantity * a.price)),
+                Cell::from(format!("{} {:.2}", a.currency, a.quantity * a.price))
+                    .style(Style::default().fg(Color::Green)),
             ])
         })
         .collect();
@@ -1448,17 +2013,170 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         rows,
         [
             Constraint::Min(14),
-            Constraint::Length(10),
-            Constraint::Length(16),
+            Constraint::Length(11),
+            Constraint::Length(14),
             Constraint::Length(14),
             Constraint::Length(14),
         ],
     )
-    .header(
-        Row::new(vec!["Ativo", "Tipo", "Qtd", "Preço", "Valor"]).style(Style::default().fg(Color::Cyan)),
+    .header(header)
+    .block(Block::default().borders(Borders::ALL).title(title))
+    .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+    let sel = if app.assets.is_empty() { None } else { Some(app.sel) };
+    let mut st = TableState::default().with_selected(sel);
+    *st.offset_mut() = app.offset;
+    f.render_stateful_widget(table, area, &mut st);
+}
+
+fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
+    let visible = area.height.saturating_sub(3) as usize;
+    if app.sel < app.offset {
+        app.offset = app.sel;
+    }
+    if visible > 1 && app.sel >= app.offset + visible - 1 {
+        app.offset = app.sel + 2 - visible;
+    }
+    let price = app.price;
+
+    if let Some(pid) = app.profile_open {
+        let pname = app
+            .profiles
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let (qty, cost, avg_cpb) = profile_summary(&app.prof_lines);
+        let avg_brl = avg_cpb / 100.0;
+        let mut sum_lines: Vec<Line> = vec![Line::from(vec![
+            Span::styled("Sats  ", Style::default().fg(Color::Gray)),
+            Span::styled(fmt_int(qty), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+            Span::raw("   "),
+            Span::styled("Custo  ", Style::default().fg(Color::Gray)),
+            Span::styled(db::fmt_brl(cost), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            Span::raw("   "),
+            Span::styled("Média  ", Style::default().fg(Color::Gray)),
+            Span::styled(
+                db::fmt_brl(avg_cpb.round() as i64),
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            ),
+        ])];
+        if let Some(pr) = price {
+            let pct = if avg_brl > 0.0 { (pr / avg_brl - 1.0) * 100.0 } else { 0.0 };
+            let value_brl = qty as f64 / 1e8 * pr;
+            let result = value_brl - cost as f64 / 100.0;
+            let color = if pct >= 0.0 { Color::Green } else { Color::Red };
+            sum_lines.push(Line::from(vec![
+                Span::styled("Atual  ", Style::default().fg(Color::Gray)),
+                Span::styled(db::fmt_brl((pr * 100.0).round() as i64), Style::default().fg(Color::White)),
+                Span::raw("   "),
+                Span::styled("Resultado  ", Style::default().fg(Color::Gray)),
+                Span::styled(
+                    format!("{pct:+.1}%  (R$ {result:+.2})"),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ),
+            ]));
+        } else {
+            sum_lines.push(Line::from(Span::styled(
+                "(sem preço do BTC — use: satofre price AAAA-MM-DD valor)",
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+        let chunks = Layout::vertical([Constraint::Length(4), Constraint::Min(3)]).split(area);
+        let head = Paragraph::new(sum_lines).block(Block::default().borders(Borders::ALL).title(format!("Perfil: {pname}")));
+        f.render_widget(head, chunks[0]);
+
+        if app.prof_lines.is_empty() {
+            let p = Paragraph::new("Sem linhas — tecle a para adicionar uma compra, venda ou posição inicial.")
+                .block(Block::default().borders(Borders::ALL).title("Linhas"));
+            f.render_widget(p, chunks[1]);
+            return;
+        }
+        let header = Row::new(vec!["Data", "Tipo", "Sats", "Valor (R$)", "Comentário"])
+            .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+        let rows: Vec<Row> = app
+            .prof_lines
+            .iter()
+            .map(|l| {
+                Row::new(vec![
+                    Cell::from(l.date.clone()),
+                    Cell::from(line_kind_label(&l.kind)),
+                    Cell::from(fmt_int(l.quantity)).style(Style::default().fg(Color::Yellow)),
+                    Cell::from(db::fmt_brl(l.amount)),
+                    Cell::from(l.comment.clone()),
+                ])
+            })
+            .collect();
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Length(11),
+                Constraint::Length(15),
+                Constraint::Length(13),
+                Constraint::Length(14),
+                Constraint::Min(16),
+            ],
+        )
+        .header(header)
+        .block(Block::default().borders(Borders::ALL).title(format!("Linhas ({})", app.prof_lines.len())))
+        .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+        let sel = if app.prof_lines.is_empty() { None } else { Some(app.sel) };
+        let mut st = TableState::default().with_selected(sel);
+        *st.offset_mut() = app.offset;
+        f.render_stateful_widget(table, chunks[1], &mut st);
+        return;
+    }
+
+    if app.profiles.is_empty() {
+        let p = Paragraph::new("Nenhum perfil — tecle a para criar (ex.: Bitcoin) e cadastrar suas compras.")
+            .block(Block::default().borders(Borders::ALL).title("Preço Médio"));
+        f.render_widget(p, area);
+        return;
+    }
+    let header = Row::new(vec!["Perfil", "Sats", "Custo", "Média", "Atual", "Resultado"])
+        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+    let mut rows = Vec::new();
+    for p in &app.profiles {
+        let lines = db::profile_lines(app.conn, p.id).unwrap_or_default();
+        let (qty, cost, avg_cpb) = profile_summary(&lines);
+        let avg_brl = avg_cpb / 100.0;
+        let (atual, res, color) = match price {
+            Some(pr) if avg_brl > 0.0 => {
+                let pct = (pr / avg_brl - 1.0) * 100.0;
+                (
+                    db::fmt_brl((pr * 100.0).round() as i64),
+                    format!("{pct:+.1}%"),
+                    if pct >= 0.0 { Color::Green } else { Color::Red },
+                )
+            }
+            _ => ("—".to_string(), "—".to_string(), Color::DarkGray),
+        };
+        rows.push(Row::new(vec![
+            Cell::from(p.name.clone()),
+            Cell::from(fmt_int(qty)),
+            Cell::from(db::fmt_brl(cost)),
+            Cell::from(db::fmt_brl(avg_cpb.round() as i64)),
+            Cell::from(atual),
+            Cell::from(res).style(Style::default().fg(color)),
+        ]));
+    }
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Min(16),
+            Constraint::Length(13),
+            Constraint::Length(14),
+            Constraint::Length(14),
+            Constraint::Length(14),
+            Constraint::Length(10),
+        ],
     )
-    .block(Block::default().borders(Borders::ALL).title("Ativos"));
-    f.render_widget(table, area);
+    .header(header)
+    .block(Block::default().borders(Borders::ALL).title(format!("Preço Médio ({})", app.profiles.len())))
+    .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+    let sel = if app.profiles.is_empty() { None } else { Some(app.sel) };
+    let mut st = TableState::default().with_selected(sel);
+    *st.offset_mut() = app.offset;
+    f.render_stateful_widget(table, area, &mut st);
 }
 
 fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
@@ -1596,6 +2314,85 @@ fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
             }
             4 => input_span(&fm.category, is_f, true),
             _ => input_span(if fm.enabled { "[x] Sim" } else { "[ ] Não" }, is_f, false),
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
+            value,
+        ]));
+    }
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
+    let area = centered_rect(f.area(), 62, 11);
+    f.render_widget(Clear, area);
+    let title = if fm.editing_id.is_some() { "Editar ativo" } else { "Novo ativo" };
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let labels = ["Nome", "Tipo", "Quantidade", "Preço", "Moeda"];
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, lab) in labels.iter().enumerate() {
+        let is_f = fm.focus == i;
+        let value = match i {
+            0 => input_span(&fm.name, is_f, true),
+            1 => input_span(
+                &format!("‹ {} ›", ASSET_KINDS[fm.kind_idx.min(ASSET_KINDS.len() - 1)]),
+                is_f,
+                false,
+            ),
+            2 => input_span(&fm.quantity, is_f, true),
+            3 => input_span(&fm.price, is_f, true),
+            _ => input_span(&fm.currency, is_f, true),
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
+            value,
+        ]));
+    }
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_profile_form(f: &mut Frame, fm: &ProfileForm) {
+    let area = centered_rect(f.area(), 50, 7);
+    f.render_widget(Clear, area);
+    let title = if fm.editing_id.is_some() { "Renomear perfil" } else { "Novo perfil de preço médio" };
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let mut lines = vec![Line::from(vec![
+        Span::styled(format!("{:<10}", "Nome"), Style::default().fg(Color::Gray)),
+        input_span(&fm.name, true, true),
+    ])];
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_line_form(f: &mut Frame, fm: &LineForm) {
+    let area = centered_rect(f.area(), 64, 11);
+    f.render_widget(Clear, area);
+    let title = if fm.editing_id.is_some() { "Editar linha do perfil" } else { "Nova linha do perfil" };
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let labels = ["Data", "Tipo", "Sats", "Valor (R$)", "Comentário"];
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, lab) in labels.iter().enumerate() {
+        let is_f = fm.focus == i;
+        let value = match i {
+            0 => input_span(&fm.date, is_f, true),
+            1 => input_span(&format!("‹ {} ›", line_kind_label(LINE_KIND_IDS[fm.kind_idx.min(2)])), is_f, false),
+            2 => input_span(&fm.quantity, is_f, true),
+            3 => input_span(&fm.amount, is_f, true),
+            _ => input_span(&fm.comment, is_f, true),
         };
         lines.push(Line::from(vec![
             Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
