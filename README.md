@@ -8,6 +8,10 @@ Cada pessoa roda o seu: os dados ficam num único arquivo SQLite na sua máquina
 
 > `sato` (satoshi) + `fre` (cofre).
 
+<p align="center">
+  <img src="assets/mascot.jpg" width="380" alt="Mascote do satofre: Satoshi velhinho de boné vermelho e óculos de bitcoin segurando um cofre">
+</p>
+
 ## Instalar
 
 ### Binário pronto (recomendado)
