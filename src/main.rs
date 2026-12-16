@@ -1,6 +1,7 @@
 mod backup;
 mod db;
 mod import;
+mod mcp;
 mod report;
 mod tui;
 
@@ -81,6 +82,12 @@ enum Cmd {
         /// Nova senha (se omitida, pergunta no terminal)
         #[arg(long)]
         new_password: Option<String>,
+    },
+    /// Sobe o servidor MCP local (HTTP JSON-RPC em http://127.0.0.1:<porta>/mcp)
+    Mcp {
+        /// Porta local
+        #[arg(long, default_value_t = 5200)]
+        port: u16,
     },
     /// Abre a TUI
     Tui,
@@ -272,6 +279,7 @@ fn main() -> Result<()> {
             print_balance(&conn)?;
         }
         Cmd::Tui => tui::run(&mut conn)?,
+        Cmd::Mcp { port } => mcp::serve(&conn, port)?,
     }
     Ok(())
 }

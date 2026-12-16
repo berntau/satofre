@@ -86,6 +86,7 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `encrypt` | criptografa o banco em uso com SQLCipher (pede a senha nova) |
 | `rekey` | troca a senha do banco criptografado |
 | `decrypt` | remove a senha (volta para texto claro) |
+| `mcp [--port 5200]` | sobe o servidor MCP local em `http://127.0.0.1:5200/mcp` |
 | `tui` | abre a interface no terminal |
 
 Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável). Rodar `satofre` sem comando nenhum abre a TUI.
@@ -114,6 +115,7 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `a` / `e` / `d` / `Enter` | Preço Médio | novo perfil · renomear · excluir · abrir perfil (linhas) |
 | `a` / `e` / `d` / `Esc` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
 | `[` / `]` | Relatórios | mês anterior / próximo mês |
+| `o` | geral | ocultar / mostrar valores (modo privacidade) |
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
@@ -179,6 +181,44 @@ Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
 - O `satofre.db` local continua em texto claro; use o backup `.satofre` para transportar
   com segurança entre máquinas (criptografia em repouso do banco local está no roadmap).
 
+## Modo privacidade
+
+Tecle **`o`** em qualquer aba: todos os saldos e valores monetários viram `••••••` (aparece um
+`● oculto` no topo), mantendo a estrutura das telas. Tecle `o` de novo para mostrar.
+
+## Servidor MCP
+
+O `satofre` pode expor os dados para uma IA local via **MCP (HTTP JSON-RPC 2.0)**, no mesmo
+esquema do Valt:
+
+```bash
+satofre --db satofre.db mcp            # escuta só em 127.0.0.1:5200 (use --port para mudar)
+# endpoint: http://localhost:5200/mcp
+```
+
+No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "satofre": {
+      "command": "npx",
+      "args": ["mcp-remote", "http://localhost:5200/mcp"]
+    }
+  }
+}
+```
+
+**20 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
+conta, categoria, busca), `add_transaction`, `add_transfer`, `delete_transaction`, `set_price`,
+`set_fx`, `get_net_worth`, `get_month_summary`, `get_ath`, `get_fixed_expenses`,
+`add_fixed_expense`, `pay_fixed_expense`, `get_assets`, `add_asset`, `update_asset`,
+`get_profiles`, `add_profile`, `add_profile_line`.
+
+- Escuta apenas em `localhost`; se o banco estiver criptografado, pede a senha ao subir.
+- `add_transaction`: `amount` negativo = despesa; na moeda da conta (reais para fiat, BTC para bitcoin).
+- `add_transfer` cria as duas pernas ligadas (ex.: compra de BTC: BRL → BTC), excluídas por padrão.
+
 ## Banco criptografado com senha (SQLCipher)
 
 O `satofre.db` pode ficar cifrado em repouso com **SQLCipher** (AES-256-CBC + HMAC-SHA512,
@@ -211,6 +251,7 @@ satofre --db satofre.db decrypt      # volta para texto claro
 - [x] Fase 4 — Relatórios (patrimônio, máxima histórica, stack máximo, mês, categorias, evolução)
 - [x] Backup criptografado (`.satofre`, Argon2id + XChaCha20-Poly1305) com export/restore
 - [x] Banco local criptografado com SQLCipher (`encrypt` / `rekey` / `decrypt`)
+- [x] Servidor MCP local (HTTP JSON-RPC) e modo privacidade (`o` oculta os valores)
 - [ ] Cotação automática do BTC (opcional, desligável)
 
 ## Estrutura

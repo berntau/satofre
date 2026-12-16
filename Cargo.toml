@@ -1,6 +1,6 @@
 [package]
 name = "satofre"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 
 [dependencies]
@@ -16,6 +16,7 @@ rpassword = "7"
 rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tiny_http = "0.12"
 crossterm = "0.28"
 
 [target."cfg(unix)".dependencies]
