@@ -676,6 +676,9 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 .iter()
                 .map(|(c, v)| json!({"category": c, "amount_brl": *v as f64 / 100.0}))
                 .collect();
+            let price = report::latest_price(conn).unwrap_or(0.0);
+            let btc_net_brl = (m.btc_in_sats - m.btc_out_sats) as f64 / 1e8 * price;
+            let balance_all = (m.income_cents - m.expense_cents) as f64 / 100.0 + btc_net_brl;
             Ok(json!({
                 "month": m.month,
                 "income_brl": m.income_cents as f64 / 100.0,
@@ -683,6 +686,10 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 "balance_brl": (m.income_cents - m.expense_cents) as f64 / 100.0,
                 "btc_received_sats": m.btc_in_sats,
                 "btc_sent_sats": m.btc_out_sats,
+                "btc_received_brl": m.btc_in_sats as f64 / 1e8 * price,
+                "btc_sent_brl": m.btc_out_sats as f64 / 1e8 * price,
+                "balance_with_btc_brl": balance_all,
+                "btc_price_brl_used": price,
                 "expenses_by_category": cats,
             })
             .to_string())

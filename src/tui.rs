@@ -2612,7 +2612,7 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     let ath = report::ath_and_max(app.conn).ok();
     let series = report::monthly_series(app.conn, &app.report_month, 12).unwrap_or_default();
 
-    let chunks = Layout::vertical([Constraint::Length(9), Constraint::Min(3)]).split(area);
+    let chunks = Layout::vertical([Constraint::Length(10), Constraint::Min(3)]).split(area);
 
     let btc_brl = (t.btc_sats as f64 / 1e8 * price * 100.0).round() as i64;
     let mut lines: Vec<Line> = Vec::new();
@@ -2694,32 +2694,44 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
     ]));
+    let btc_in_brl = mr.btc_in_sats as f64 / 1e8 * price;
+    let btc_out_brl = mr.btc_out_sats as f64 / 1e8 * price;
     lines.push(Line::from(vec![
         Span::styled("BTC no mês       ", Style::default().fg(MUTED)),
         Span::styled(
             format!(
-                "+{} sats recebidos{}",
+                "+{} sats (≈ {})",
                 fmt_int(mr.btc_in_sats),
-                if price > 0.0 {
-                    format!(" (≈ {})", db::fmt_brl((mr.btc_in_sats as f64 / 1e8 * price * 100.0).round() as i64))
-                } else {
-                    String::new()
-                }
+                v_brl(false, (btc_in_brl * 100.0).round() as i64)
             ),
             Style::default().fg(GREEN),
         ),
         Span::styled(" · ", Style::default().fg(DIM)),
         Span::styled(
             format!(
-                "-{} sats enviados{}",
+                "-{} sats (≈ {})",
                 fmt_int(mr.btc_out_sats),
-                if price > 0.0 {
-                    format!(" (≈ {})", db::fmt_brl((mr.btc_out_sats as f64 / 1e8 * price * 100.0).round() as i64))
-                } else {
-                    String::new()
-                }
+                v_brl(false, (btc_out_brl * 100.0).round() as i64)
             ),
             Style::default().fg(RED),
+        ),
+    ]));
+    let total_result_cents = mr.income_cents - mr.expense_cents
+        + ((mr.btc_in_sats - mr.btc_out_sats) as f64 / 1e8 * price * 100.0).round() as i64;
+    lines.push(Line::from(vec![
+        Span::styled("Resultado total  ", Style::default().fg(MUTED)),
+        Span::styled(
+            v_brl(hide, total_result_cents),
+            Style::default()
+                .fg(if total_result_cents >= 0 { GREEN } else { RED })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!(
+                "  (inclui BTC convertido pelo preço de {})",
+                Local::now().format("%d/%m")
+            ),
+            Style::default().fg(DIM),
         ),
     ]));
     if !t.assets_missing_fx.is_empty() {
