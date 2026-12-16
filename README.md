@@ -193,8 +193,7 @@ lançamentos, categorias, evolução) continuam visíveis. Tecle `o` de novo par
 
 ## Servidor MCP
 
-O `satofre` pode expor os dados para uma IA local via **MCP (HTTP JSON-RPC 2.0)**, no mesmo
-esquema do Valt:
+O `satofre` pode expor os dados para uma IA local via **MCP (HTTP JSON-RPC 2.0)**:
 
 Alterações feitas pelo MCP (ou por qualquer comando CLI em outro terminal) são **detectadas
 automaticamente** pela TUI aberta em até ~250 ms — ela recarrega e mostra `atualizado
@@ -266,7 +265,7 @@ satofre --db satofre.db decrypt      # volta para texto claro
 - [x] Servidor MCP local (HTTP JSON-RPC) e modo privacidade (`o` oculta os valores)
 - [ ] Cotação automática do BTC (opcional, desligável)
 
-## Roadmap da aba Relatórios (paridade com o Valt)
+## Roadmap da aba Relatórios
 
 - [x] **R0 — base** (feito): patrimônio hoje, máxima histórica, stack máximo, resumo do mês
   (receitas/despesas/sobra, fluxo BTC, resultado total, stack no mês), despesas por categoria,
