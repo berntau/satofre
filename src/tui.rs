@@ -361,7 +361,7 @@ impl<'a> App<'a> {
             let total_brl = (fiat_cents + assets_cents) as f64 / 100.0 + btc_sats as f64 / 1e8 * p;
             let total_sats =
                 btc_sats + ((fiat_cents + assets_cents) as f64 / 100.0 / p * 1e8) as i64;
-            (total_brl.round() as i64, total_sats)
+            ((total_brl * 100.0).round() as i64, total_sats)
         } else {
             (0, btc_sats)
         }
