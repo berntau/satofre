@@ -1,0 +1,374 @@
+use anyhow::Result;
+use chrono::{Local, Months, NaiveDate};
+use rusqlite::Connection;
+use std::collections::HashMap;
+
+use crate::db;
+
+pub fn latest_price(conn: &Connection) -> Option<f64> {
+    db::latest_price(conn, "9999-12-31").ok().flatten()
+}
+
+pub fn fx_rate(conn: &Connection, cur: &str) -> Option<f64> {
+    conn.query_row(
+        "SELECT brl FROM fx WHERE currency=?1",
+        [cur.to_uppercase()],
+        |r| r.get::<_, f64>(0),
+    )
+    .ok()
+}
+
+/// Valor dos ativos em centavos de BRL; devolve também as moedas sem câmbio cadastrado.
+pub fn assets_value_brl(conn: &Connection) -> (i64, Vec<String>) {
+    let assets = db::assets(conn).unwrap_or_default();
+    let mut total = 0.0f64;
+    let mut missing: Vec<String> = Vec::new();
+    for a in &assets {
+        let v = a.quantity * a.price;
+        if a.currency.eq_ignore_ascii_case("BRL") {
+            total += v;
+        } else if let Some(r) = fx_rate(conn, &a.currency) {
+            total += v * r;
+        } else if !missing.contains(&a.currency) {
+            missing.push(a.currency.clone());
+        }
+    }
+    ((total * 100.0).round() as i64, missing)
+}
+
+pub struct Totals {
+    pub fiat_cents: i64,
+    pub btc_sats: i64,
+    pub assets_cents: i64,
+    pub assets_missing_fx: Vec<String>,
+    pub total_brl_cents: i64,
+    pub total_sats: i64,
+    pub price: Option<f64>,
+}
+
+pub fn totals_now(conn: &Connection) -> Totals {
+    let bs = db::balances(conn).unwrap_or_default();
+    let mut fiat_cents = 0i64;
+    let mut btc_sats = 0i64;
+    for a in &bs {
+        if a.kind == "btc" {
+            btc_sats += a.balance;
+        } else if a.currency.eq_ignore_ascii_case("BRL") {
+            fiat_cents += a.balance;
+        }
+    }
+    let (assets_cents, missing) = assets_value_brl(conn);
+    let price = latest_price(conn);
+    let (total_brl_cents, total_sats) = match price {
+        Some(p) if p > 0.0 => {
+            let brl = (fiat_cents + assets_cents) as f64 / 100.0 + btc_sats as f64 / 1e8 * p;
+            let sats = btc_sats + (((fiat_cents + assets_cents) as f64 / 100.0 / p) * 1e8) as i64;
+            ((brl * 100.0).round() as i64, sats)
+        }
+        _ => (fiat_cents + assets_cents, btc_sats),
+    };
+    Totals {
+        fiat_cents,
+        btc_sats,
+        assets_cents,
+        assets_missing_fx: missing,
+        total_brl_cents,
+        total_sats,
+        price,
+    }
+}
+
+/// Preço do BTC em BRL numa data: último preço <= data; se não houver, o mais antigo conhecido.
+pub fn price_on(conn: &Connection, date: &str) -> Option<f64> {
+    if let Ok(p) = conn.query_row(
+        "SELECT btc_brl FROM prices WHERE date <= ?1 ORDER BY date DESC LIMIT 1",
+        [date],
+        |r| r.get::<_, f64>(0),
+    ) {
+        return Some(p);
+    }
+    conn.query_row("SELECT btc_brl FROM prices ORDER BY date ASC LIMIT 1", [], |r| {
+        r.get::<_, f64>(0)
+    })
+    .ok()
+}
+
+#[derive(Clone)]
+pub struct DayPoint {
+    pub date: String,
+    pub fiat_cents: i64,
+    pub btc_sats: i64,
+}
+
+/// Saldos acumulados ao fim de cada dia que teve movimento.
+pub fn daily_points(conn: &Connection) -> Result<Vec<DayPoint>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.date, a.kind, a.currency, t.amount
+         FROM transactions t JOIN accounts a ON a.id = t.account_id
+         ORDER BY t.date, t.id",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, i64>(3)?,
+        ))
+    })?;
+    let mut pts: Vec<DayPoint> = Vec::new();
+    let mut fiat = 0i64;
+    let mut sats = 0i64;
+    let mut cur_date = String::new();
+    for row in rows {
+        let (d, kind, cur, amt) = row?;
+        if d != cur_date {
+            if !cur_date.is_empty() {
+                pts.push(DayPoint {
+                    date: cur_date.clone(),
+                    fiat_cents: fiat,
+                    btc_sats: sats,
+                });
+            }
+            cur_date = d;
+        }
+        if kind == "btc" {
+            sats += amt;
+        } else if cur.eq_ignore_ascii_case("BRL") {
+            fiat += amt;
+        }
+    }
+    if !cur_date.is_empty() {
+        pts.push(DayPoint {
+            date: cur_date,
+            fiat_cents: fiat,
+            btc_sats: sats,
+        });
+    }
+    Ok(pts)
+}
+
+pub struct AthInfo {
+    pub ath_cents: i64,
+    pub ath_date: String,
+    pub decline_pct: f64,
+    pub max_stack: i64,
+    pub max_stack_date: String,
+    pub stack_decline_pct: f64,
+    pub now_cents: i64,
+    pub now_sats: i64,
+}
+
+fn value_cents(fiat: i64, sats: i64, price: f64, assets: i64) -> i64 {
+    fiat + assets + (sats as f64 / 1e8 * price * 100.0).round() as i64
+}
+
+pub fn ath_and_max(conn: &Connection) -> Result<AthInfo> {
+    let pts = daily_points(conn)?;
+    let assets = assets_value_brl(conn).0;
+    let now_price = latest_price(conn).unwrap_or(0.0);
+    let today = Local::now().date_naive();
+
+    if pts.is_empty() {
+        let t = totals_now(conn);
+        return Ok(AthInfo {
+            ath_cents: t.total_brl_cents,
+            ath_date: today.to_string(),
+            decline_pct: 0.0,
+            max_stack: t.btc_sats,
+            max_stack_date: today.to_string(),
+            stack_decline_pct: 0.0,
+            now_cents: t.total_brl_cents,
+            now_sats: t.btc_sats,
+        });
+    }
+
+    let start = NaiveDate::parse_from_str(&pts[0].date, "%Y-%m-%d")
+        .unwrap_or_else(|_| Local::now().date_naive());
+    let mut idx = 0usize;
+    let mut cur = (0i64, 0i64);
+    let mut best_val = i64::MIN;
+    let mut best_val_date = String::new();
+    let mut best_stack = 0i64;
+    let mut best_stack_date = String::new();
+    let mut d = start;
+    loop {
+        if d > today {
+            break;
+        }
+        let ds = d.format("%Y-%m-%d").to_string();
+        while idx < pts.len() && pts[idx].date.as_str() <= ds.as_str() {
+            cur = (pts[idx].fiat_cents, pts[idx].btc_sats);
+            idx += 1;
+        }
+        let p = price_on(conn, &ds).unwrap_or(now_price);
+        let val = value_cents(cur.0, cur.1, p, assets);
+        if val > best_val {
+            best_val = val;
+            best_val_date = ds.clone();
+        }
+        if cur.1 > best_stack {
+            best_stack = cur.1;
+            best_stack_date = ds.clone();
+        }
+        d = match d.succ_opt() {
+            Some(nd) if nd > d => nd,
+            _ => break,
+        };
+    }
+
+    let price_now = price_on(conn, &today.format("%Y-%m-%d").to_string()).unwrap_or(now_price);
+    let now_cents = value_cents(cur.0, cur.1, price_now, assets);
+    let now_sats = cur.1;
+    let decline_pct = if best_val > 0 {
+        (now_cents as f64 / best_val as f64 - 1.0) * 100.0
+    } else {
+        0.0
+    };
+    let stack_decline_pct = if best_stack > 0 {
+        (now_sats as f64 / best_stack as f64 - 1.0) * 100.0
+    } else {
+        0.0
+    };
+    Ok(AthInfo {
+        ath_cents: best_val,
+        ath_date: best_val_date,
+        decline_pct,
+        max_stack: best_stack,
+        max_stack_date: best_stack_date,
+        stack_decline_pct,
+        now_cents,
+        now_sats,
+    })
+}
+
+pub fn shift_month(m: &str, delta: i32) -> String {
+    let base = NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+    let nd = if delta >= 0 {
+        base.checked_add_months(Months::new(delta as u32))
+    } else {
+        base.checked_sub_months(Months::new((-delta) as u32))
+    }
+    .unwrap_or(base);
+    nd.format("%Y-%m").to_string()
+}
+
+pub struct MonthReport {
+    pub month: String,
+    pub income_cents: i64,
+    pub expense_cents: i64,
+    pub btc_in_sats: i64,
+    pub btc_out_sats: i64,
+    pub by_category: Vec<(String, i64)>,
+}
+
+pub fn month_report(conn: &Connection, month: &str) -> Result<MonthReport> {
+    let mut stmt = conn.prepare(
+        "SELECT t.amount, a.kind, a.currency, COALESCE(c.name, '(sem categoria)'), t.excluded
+         FROM transactions t
+         JOIN accounts a ON a.id = t.account_id
+         LEFT JOIN categories c ON c.id = t.category_id
+         WHERE substr(t.date, 1, 7) = ?1",
+    )?;
+    let rows = stmt.query_map([month], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, String>(3)?,
+            r.get::<_, i64>(4)? != 0,
+        ))
+    })?;
+    let mut income = 0i64;
+    let mut expense = 0i64;
+    let mut btc_in = 0i64;
+    let mut btc_out = 0i64;
+    let mut cats: HashMap<String, i64> = HashMap::new();
+    for row in rows {
+        let (amount, kind, cur, cat, excluded) = row?;
+        if excluded {
+            continue;
+        }
+        if kind == "btc" {
+            if amount > 0 {
+                btc_in += amount;
+            } else {
+                btc_out += -amount;
+            }
+        } else if cur.eq_ignore_ascii_case("BRL") {
+            if amount > 0 {
+                income += amount;
+            } else {
+                expense += -amount;
+                *cats.entry(cat).or_insert(0) += -amount;
+            }
+        }
+    }
+    let mut by_cat: Vec<(String, i64)> = cats.into_iter().collect();
+    by_cat.sort_by(|a, b| b.1.cmp(&a.1));
+    Ok(MonthReport {
+        month: month.to_string(),
+        income_cents: income,
+        expense_cents: expense,
+        btc_in_sats: btc_in,
+        btc_out_sats: btc_out,
+        by_category: by_cat,
+    })
+}
+
+pub struct MonthRow {
+    pub month: String,
+    pub value_cents: i64,
+    pub btc_sats: i64,
+}
+
+pub fn monthly_series(conn: &Connection, end_month: &str, n: usize) -> Result<Vec<MonthRow>> {
+    let pts = daily_points(conn)?;
+    let assets = assets_value_brl(conn).0;
+    let today = Local::now().date_naive();
+    let today_s = today.format("%Y-%m-%d").to_string();
+
+    let mut months: Vec<String> = Vec::new();
+    let mut cur = end_month.to_string();
+    for _ in 0..n {
+        months.push(cur.clone());
+        cur = shift_month(&cur, -1);
+    }
+    months.reverse();
+
+    let mut out = Vec::new();
+    for m in months {
+        // último dia do mês (ou hoje, se for o mês corrente)
+        let first = NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d")
+            .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+        let next = first.checked_add_months(Months::new(1)).unwrap_or(first);
+        let mut end = next.pred_opt().unwrap_or(first);
+        if end > today {
+            end = today;
+        }
+        let end_s = end.format("%Y-%m-%d").to_string();
+        if end_s.as_str() > today_s.as_str() {
+            // mês futuro: sem dados
+            out.push(MonthRow {
+                month: m,
+                value_cents: 0,
+                btc_sats: 0,
+            });
+            continue;
+        }
+        let (fiat, sats) = pts
+            .iter()
+            .rev()
+            .find(|p| p.date.as_str() <= end_s.as_str())
+            .map(|p| (p.fiat_cents, p.btc_sats))
+            .unwrap_or((0, 0));
+        let p = price_on(conn, &end_s).unwrap_or(0.0);
+        let val = value_cents(fiat, sats, p, assets);
+        out.push(MonthRow {
+            month: m,
+            value_cents: val,
+            btc_sats: sats,
+        });
+    }
+    Ok(out)
+}

@@ -1,5 +1,6 @@
 mod db;
 mod import;
+mod report;
 mod tui;
 
 use anyhow::Result;
@@ -44,6 +45,8 @@ enum Cmd {
     },
     /// Define o preço do BTC em BRL numa data (YYYY-MM-DD)
     Price { date: String, btc_brl: f64 },
+    /// Define a taxa de câmbio de uma moeda para BRL (ex.: satofre fx USD 5.70)
+    Fx { currency: String, brl: f64 },
     /// Abre a TUI
     Tui,
 }
@@ -126,6 +129,10 @@ fn main() -> Result<()> {
                 rusqlite::params![date, btc_brl],
             )?;
             println!("preço {date} = R$ {btc_brl:.2}");
+        }
+        Cmd::Fx { currency, brl } => {
+            db::set_fx(&conn, &currency, brl)?;
+            println!("câmbio {currency} = R$ {brl:.4}");
         }
         Cmd::Tui => tui::run(&mut conn)?,
     }

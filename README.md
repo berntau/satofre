@@ -74,6 +74,7 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `add <data> <descrição> <valor> <conta> <categoria>` | lança uma transação (valor negativo = despesa) |
 | `balance` | saldo por conta + patrimônio em R$ e em sats |
 | `price <data> <btc_brl>` | cadastra/atualiza o preço do BTC em BRL numa data |
+| `fx <moeda> <brl>` | câmbio para converter ativos em moeda estrangeira (ex.: `satofre fx USD 5.70`) |
 | `import <arquivo.csv>` | importa CSV (formato Valt ou satofre) |
 | `export <arquivo.csv>` | exporta todas as transações (backup) |
 | `tui` | abre a interface no terminal |
@@ -103,6 +104,7 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `a` / `e` / `p` / `d` | Ativos | novo ativo · editar · atualizar preço · excluir |
 | `a` / `e` / `d` / `Enter` | Preço Médio | novo perfil · renomear · excluir · abrir perfil (linhas) |
 | `a` / `e` / `d` / `Esc` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
+| `[` / `]` | Relatórios | mês anterior / próximo mês |
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
@@ -128,6 +130,17 @@ Posição inicial — com data, quantidade em sats e valor em R$. O perfil calcu
 média ponderada): sats, custo total, preço médio em R$/BTC e o resultado contra o último preço
 cadastrado em `satofre price`.
 
+### Relatórios (aba 6)
+
+Tudo calculado localmente a partir das transações e da tabela de preços:
+
+- **Patrimônio hoje**: contas BRL + BTC valorizado pelo último preço + ativos (convertidos por `fx`)
+- **Máxima histórica (ATH)**: maior patrimônio em R$ e quanto você está abaixo hoje
+- **Stack máximo**: maior quantidade de sats já acumulada, com data e variação
+- **Mês** (`[`/`]` troca): receitas, despesas, sobra e fluxo em BTC (sats recebidos/enviados)
+- **Despesas por categoria** com participação %
+- **Evolução mensal** dos últimos 12 meses (R$ e sats)
+
 ## Modelo de dados (SQLite)
 
 - `accounts` — nome, tipo (`fiat`/`btc`), moeda
@@ -151,7 +164,7 @@ Dinheiro é sempre inteiro (`i64`) — nunca float.
 - [x] Fase 1 — CRUD pela TUI (despesa/receita/transferência), contas, categorias, filtros e busca
 - [ ] Fase 2 — relatórios (totais do mês, por categoria, patrimônio, ATH, stack máximo)
 - [x] Fase 3 — Ativos e Preço Médio (perfis com compras/vendas em sats e resultado)
-- [ ] Fase 4 — Relatórios (patrimônio, totais do mês, por categoria, ATH, stack máximo)
+- [x] Fase 4 — Relatórios (patrimônio, máxima histórica, stack máximo, mês, categorias, evolução)
 - [ ] Fase 5 — criptografia em repouso, backup/export, cotação opcional
 
 ## Estrutura

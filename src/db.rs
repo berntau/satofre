@@ -52,6 +52,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
       date TEXT PRIMARY KEY,
       btc_brl REAL NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS fx(
+      currency TEXT PRIMARY KEY,
+      brl REAL NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS assets(
       id INTEGER PRIMARY KEY,
       name TEXT UNIQUE NOT NULL,
@@ -285,6 +289,15 @@ pub fn delete_pair(conn: &Connection, pair_id: i64) -> Result<()> {
 pub fn next_pair_id(conn: &Connection) -> Result<i64> {
     let v: i64 = conn.query_row("SELECT COALESCE(MAX(pair_id),0)+1 FROM transactions", [], |r| r.get(0))?;
     Ok(v)
+}
+
+pub fn set_fx(conn: &Connection, currency: &str, brl: f64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO fx(currency, brl) VALUES (?1,?2)
+         ON CONFLICT(currency) DO UPDATE SET brl = excluded.brl",
+        params![currency.to_uppercase(), brl],
+    )?;
+    Ok(())
 }
 
 pub fn latest_price(conn: &Connection, on_or_before: &str) -> Result<Option<f64>> {
