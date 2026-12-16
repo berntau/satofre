@@ -1,11 +1,24 @@
 use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 
 pub fn open(path: &str) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     init_schema(&conn)?;
     Ok(conn)
+}
+
+fn add_column_if_missing(conn: &Connection, table: &str, col: &str, ddl: &str) -> Result<()> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let cols: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .filter_map(|c| c.ok())
+        .collect();
+    if !cols.iter().any(|c| c == col) {
+        conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"))?;
+    }
+    Ok(())
 }
 
 pub fn init_schema(conn: &Connection) -> Result<()> {
@@ -31,7 +44,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
       amount INTEGER NOT NULL,       -- cents (fiat) or sats (btc); signed
       excluded INTEGER NOT NULL DEFAULT 0,
       notes TEXT,
-      pair_id INTEGER               -- liga as duas pernas de uma transferência
+      pair_id INTEGER,              -- liga as duas pernas de uma transferência
+      fixed_expense_id INTEGER,     -- despesa fixa que originou o lançamento
+      fixed_ref TEXT                -- mês de referência 'YYYY-MM'
     );
     CREATE TABLE IF NOT EXISTS prices(
       date TEXT PRIMARY KEY,
@@ -56,15 +71,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     );
     "#,
     )?;
-    // migração para bancos criados antes da coluna pair_id existir
-    let has_pair = {
-        let mut stmt = conn.prepare("PRAGMA table_info(transactions)")?;
-        let cols = stmt.query_map([], |r| r.get::<_, String>(1))?;
-        cols.filter_map(|c| c.ok()).any(|c| c == "pair_id")
-    };
-    if !has_pair {
-        conn.execute_batch("ALTER TABLE transactions ADD COLUMN pair_id INTEGER")?;
-    }
+    // migrações para bancos criados em versões anteriores
+    add_column_if_missing(conn, "transactions", "pair_id", "pair_id INTEGER")?;
+    add_column_if_missing(conn, "transactions", "fixed_expense_id", "fixed_expense_id INTEGER")?;
+    add_column_if_missing(conn, "transactions", "fixed_ref", "fixed_ref TEXT")?;
     Ok(())
 }
 
@@ -163,12 +173,14 @@ pub struct TxRow {
     pub amount: i64,
     pub excluded: bool,
     pub pair_id: Option<i64>,
+    pub fixed_expense_id: Option<i64>,
+    pub fixed_ref: Option<String>,
 }
 
 pub fn transactions(conn: &Connection) -> Result<Vec<TxRow>> {
     let mut stmt = conn.prepare(
         "SELECT t.id, t.date, t.description, COALESCE(c.name,''), t.category_id, a.name, t.account_id,
-                a.kind, t.amount, t.excluded, t.pair_id
+                a.kind, t.amount, t.excluded, t.pair_id, t.fixed_expense_id, t.fixed_ref
          FROM transactions t
          LEFT JOIN categories c ON c.id = t.category_id
          JOIN accounts a ON a.id = t.account_id
@@ -187,6 +199,8 @@ pub fn transactions(conn: &Connection) -> Result<Vec<TxRow>> {
             amount: r.get(8)?,
             excluded: r.get::<_, i64>(9)? != 0,
             pair_id: r.get(10)?,
+            fixed_expense_id: r.get(11)?,
+            fixed_ref: r.get(12)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -201,29 +215,14 @@ pub struct NewTx {
     pub amount: i64,
     pub excluded: bool,
     pub pair_id: Option<i64>,
+    pub fixed_expense_id: Option<i64>,
+    pub fixed_ref: Option<String>,
 }
 
 pub fn insert_tx(conn: &Connection, t: &NewTx) -> Result<i64> {
     conn.execute(
-        "INSERT INTO transactions(date, description, category_id, account_id, amount, excluded, pair_id)
-         VALUES (?1,?2,?3,?4,?5,?6,?7)",
-        params![
-            t.date,
-            t.description,
-            t.category_id,
-            t.account_id,
-            t.amount,
-            if t.excluded { 1 } else { 0 },
-            t.pair_id
-        ],
-    )?;
-    Ok(conn.last_insert_rowid())
-}
-
-pub fn update_tx(conn: &Connection, id: i64, t: &NewTx) -> Result<()> {
-    conn.execute(
-        "UPDATE transactions SET date=?1, description=?2, category_id=?3, account_id=?4,
-         amount=?5, excluded=?6, pair_id=?7 WHERE id=?8",
+        "INSERT INTO transactions(date, description, category_id, account_id, amount, excluded, pair_id, fixed_expense_id, fixed_ref)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
         params![
             t.date,
             t.description,
@@ -232,6 +231,27 @@ pub fn update_tx(conn: &Connection, id: i64, t: &NewTx) -> Result<()> {
             t.amount,
             if t.excluded { 1 } else { 0 },
             t.pair_id,
+            t.fixed_expense_id,
+            t.fixed_ref
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_tx(conn: &Connection, id: i64, t: &NewTx) -> Result<()> {
+    conn.execute(
+        "UPDATE transactions SET date=?1, description=?2, category_id=?3, account_id=?4,
+         amount=?5, excluded=?6, pair_id=?7, fixed_expense_id=?8, fixed_ref=?9 WHERE id=?10",
+        params![
+            t.date,
+            t.description,
+            t.category_id,
+            t.account_id,
+            t.amount,
+            if t.excluded { 1 } else { 0 },
+            t.pair_id,
+            t.fixed_expense_id,
+            t.fixed_ref,
             id
         ],
     )?;
@@ -312,23 +332,98 @@ pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
 }
 
+// ---------------- despesas fixas ----------------
+
 #[derive(Debug, Clone)]
 pub struct FixedRow {
+    pub id: i64,
     pub name: String,
-    pub amount_cents: i64,
+    pub amount: i64,
     pub day: i64,
+    pub account_id: i64,
+    pub account_name: String,
+    pub account_kind: String,
+    pub account_currency: String,
+    pub category_id: Option<i64>,
+    pub category_name: String,
     pub enabled: bool,
 }
 
 pub fn fixed_expenses(conn: &Connection) -> Result<Vec<FixedRow>> {
-    let mut stmt = conn.prepare("SELECT name, amount_cents, day, enabled FROM fixed_expenses ORDER BY day, name")?;
+    let mut stmt = conn.prepare(
+        "SELECT f.id, f.name, f.amount_cents, f.day, f.account_id, COALESCE(a.name,''),
+                COALESCE(a.kind,'fiat'), COALESCE(a.currency,'BRL'), f.category_id,
+                COALESCE(c.name,''), f.enabled
+         FROM fixed_expenses f
+         LEFT JOIN accounts a ON a.id = f.account_id
+         LEFT JOIN categories c ON c.id = f.category_id
+         ORDER BY f.day, f.name",
+    )?;
     let rows = stmt.query_map([], |r| {
         Ok(FixedRow {
-            name: r.get(0)?,
-            amount_cents: r.get(1)?,
-            day: r.get(2)?,
-            enabled: r.get::<_, i64>(3)? != 0,
+            id: r.get(0)?,
+            name: r.get(1)?,
+            amount: r.get(2)?,
+            day: r.get(3)?,
+            account_id: r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+            account_name: r.get(5)?,
+            account_kind: r.get(6)?,
+            account_currency: r.get(7)?,
+            category_id: r.get(8)?,
+            category_name: r.get(9)?,
+            enabled: r.get::<_, i64>(10)? != 0,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub struct NewFixed {
+    pub name: String,
+    pub amount: i64,
+    pub day: i64,
+    pub account_id: i64,
+    pub category_id: Option<i64>,
+    pub enabled: bool,
+}
+
+pub fn insert_fixed(conn: &Connection, f: &NewFixed) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO fixed_expenses(name, amount_cents, day, account_id, category_id, enabled)
+         VALUES (?1,?2,?3,?4,?5,?6)",
+        params![f.name, f.amount, f.day, f.account_id, f.category_id, if f.enabled { 1 } else { 0 }],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_fixed(conn: &Connection, id: i64, f: &NewFixed) -> Result<()> {
+    conn.execute(
+        "UPDATE fixed_expenses SET name=?1, amount_cents=?2, day=?3, account_id=?4, category_id=?5, enabled=?6
+         WHERE id=?7",
+        params![f.name, f.amount, f.day, f.account_id, f.category_id, if f.enabled { 1 } else { 0 }, id],
+    )?;
+    Ok(())
+}
+
+pub fn delete_fixed(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE transactions SET fixed_expense_id=NULL, fixed_ref=NULL WHERE fixed_expense_id=?1",
+        [id],
+    )?;
+    conn.execute("DELETE FROM fixed_expenses WHERE id=?1", [id])?;
+    Ok(())
+}
+
+/// Mapa fixed_expense_id -> transaction_id para as ocorrências pagas no mês `month` (YYYY-MM).
+pub fn fixed_paid_map(conn: &Connection, month: &str) -> Result<HashMap<i64, i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT fixed_expense_id, id FROM transactions
+         WHERE fixed_ref = ?1 AND fixed_expense_id IS NOT NULL",
+    )?;
+    let rows = stmt.query_map([month], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?;
+    let mut map = HashMap::new();
+    for r in rows {
+        let (fid, tid) = r?;
+        map.insert(fid, tid);
+    }
+    Ok(map)
 }

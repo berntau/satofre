@@ -1,5 +1,6 @@
 use anyhow::Result;
-use chrono::{Local, NaiveDate};
+use chrono::{Local, Months, NaiveDate};
+use std::collections::HashMap;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -74,6 +75,7 @@ impl Field {
 
 struct TxForm {
     editing_id: Option<i64>,
+    fixed_link: Option<(i64, String)>,
     kind: TxKind,
     date: String,
     description: String,
@@ -118,14 +120,33 @@ struct AccForm {
     error: Option<String>,
 }
 
+struct FixedForm {
+    editing_id: Option<i64>,
+    name: String,
+    amount: String,
+    day: String,
+    acc_idx: usize,
+    category: String,
+    enabled: bool,
+    focus: usize,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+enum DeleteAction {
+    Tx { id: i64, pair_id: Option<i64> },
+    Fixed { id: i64 },
+    Unlink { tx_id: i64 },
+}
+
 enum Mode {
     Normal,
     TxForm(Box<TxForm>),
     AccForm(AccForm),
+    FixedForm(Box<FixedForm>),
     ConfirmDelete {
-        id: i64,
-        pair_id: Option<i64>,
         label: String,
+        action: DeleteAction,
     },
     Search,
 }
@@ -142,6 +163,8 @@ struct App<'a> {
     view: Vec<db::TxRow>,
     assets: Vec<db::AssetRow>,
     fixed: Vec<db::FixedRow>,
+    fixed_paid: HashMap<i64, i64>,
+    fixed_month: String,
     price: Option<f64>,
     mode: Mode,
     f_account: Option<i64>,
@@ -164,6 +187,8 @@ impl<'a> App<'a> {
             view: vec![],
             assets: vec![],
             fixed: vec![],
+            fixed_paid: HashMap::new(),
+            fixed_month: Local::now().format("%Y-%m").to_string(),
             price: None,
             mode: Mode::Normal,
             f_account: None,
@@ -182,6 +207,7 @@ impl<'a> App<'a> {
         self.txs = db::transactions(self.conn)?;
         self.assets = db::assets(self.conn)?;
         self.fixed = db::fixed_expenses(self.conn)?;
+        self.fixed_paid = db::fixed_paid_map(self.conn, &self.fixed_month)?;
         self.price = db::latest_price(self.conn, "9999-12-31")?;
         self.apply_filters();
         Ok(())
@@ -263,6 +289,7 @@ impl<'a> App<'a> {
     fn new_tx_form(&self) -> TxForm {
         TxForm {
             editing_id: None,
+            fixed_link: None,
             kind: TxKind::Expense,
             date: Local::now().format("%Y-%m-%d").to_string(),
             description: String::new(),
@@ -280,6 +307,10 @@ impl<'a> App<'a> {
     fn form_from_tx(&self, tx: &db::TxRow) -> TxForm {
         let mut f = self.new_tx_form();
         f.editing_id = Some(tx.id);
+        f.fixed_link = match (tx.fixed_expense_id, tx.fixed_ref.clone()) {
+            (Some(id), Some(r)) => Some((id, r)),
+            _ => None,
+        };
         f.date = tx.date.clone();
         f.description = tx.description.clone();
         f.category = tx.category.clone();
@@ -307,6 +338,46 @@ impl<'a> App<'a> {
             f.acc_idx = self.acc_index_of(tx.account_id);
         }
         f
+    }
+
+    fn new_fixed_form(&self) -> FixedForm {
+        FixedForm {
+            editing_id: None,
+            name: String::new(),
+            amount: String::new(),
+            day: "5".into(),
+            acc_idx: 0,
+            category: String::new(),
+            enabled: true,
+            focus: 0,
+            error: None,
+        }
+    }
+
+    fn fixed_form_from(&self, f: &db::FixedRow) -> FixedForm {
+        FixedForm {
+            editing_id: Some(f.id),
+            name: f.name.clone(),
+            amount: fmt_input(f.amount, &f.account_kind),
+            day: f.day.to_string(),
+            acc_idx: self.acc_index_of(f.account_id),
+            category: f.category_name.clone(),
+            enabled: f.enabled,
+            focus: 0,
+            error: None,
+        }
+    }
+
+    fn fixed_payment_form(&self, f: &db::FixedRow) -> TxForm {
+        let mut tf = self.new_tx_form();
+        tf.date = format!("{}-{:02}", self.fixed_month, f.day.clamp(1, 28));
+        tf.description = f.name.clone();
+        tf.kind = TxKind::Expense;
+        tf.amount = fmt_input(f.amount, &f.account_kind);
+        tf.acc_idx = self.acc_index_of(f.account_id);
+        tf.category = f.category_name.clone();
+        tf.fixed_link = Some((f.id, self.fixed_month.clone()));
+        tf
     }
 
     fn acc_index_of(&self, account_id: i64) -> usize {
@@ -434,7 +505,13 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     app.message = Some("recarregado".into());
                 }
                 KeyCode::Char('a') => {
-                    if app.accounts_lite.is_empty() {
+                    if app.tab == 2 {
+                        if app.accounts_lite.is_empty() {
+                            app.message = Some("crie uma conta primeiro (tecla n)".into());
+                        } else {
+                            next = Mode::FixedForm(Box::new(app.new_fixed_form()));
+                        }
+                    } else if app.accounts_lite.is_empty() {
                         app.message = Some("crie uma conta primeiro (tecla n na aba Resumo)".into());
                     } else {
                         next = Mode::TxForm(Box::new(app.new_tx_form()));
@@ -448,6 +525,50 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         focus: 0,
                         error: None,
                     });
+                }
+                KeyCode::Char('[') if app.tab == 2 => {
+                    app.fixed_month = shift_month(&app.fixed_month, -1);
+                    app.fixed_paid = db::fixed_paid_map(app.conn, &app.fixed_month)?;
+                    app.sel = 0;
+                    app.offset = 0;
+                }
+                KeyCode::Char(']') if app.tab == 2 => {
+                    app.fixed_month = shift_month(&app.fixed_month, 1);
+                    app.fixed_paid = db::fixed_paid_map(app.conn, &app.fixed_month)?;
+                    app.sel = 0;
+                    app.offset = 0;
+                }
+                KeyCode::Char('e') if app.tab == 2 => {
+                    if let Some(f) = app.fixed.get(app.sel).cloned() {
+                        next = Mode::FixedForm(Box::new(app.fixed_form_from(&f)));
+                    }
+                }
+                KeyCode::Char('d') if app.tab == 2 => {
+                    if let Some(f) = app.fixed.get(app.sel).cloned() {
+                        next = Mode::ConfirmDelete {
+                            label: format!(
+                                "Despesa fixa '{}'? (lançamentos já feitos não serão apagados)",
+                                trunc(&f.name, 24)
+                            ),
+                            action: DeleteAction::Fixed { id: f.id },
+                        };
+                    }
+                }
+                KeyCode::Char('p') | KeyCode::Enter if app.tab == 2 => {
+                    if let Some(f) = app.fixed.get(app.sel).cloned() {
+                        if let Some(tid) = app.fixed_paid.get(&f.id).copied() {
+                            next = Mode::ConfirmDelete {
+                                label: format!(
+                                    "Desfazer o pagamento de '{}' em {}? (apaga o lançamento vinculado)",
+                                    trunc(&f.name, 22),
+                                    app.fixed_month
+                                ),
+                                action: DeleteAction::Unlink { tx_id: tid },
+                            };
+                        } else {
+                            next = Mode::TxForm(Box::new(app.fixed_payment_form(&f)));
+                        }
+                    }
                 }
                 KeyCode::Char('e') | KeyCode::Enter if app.tab == 1 => {
                     if let Some(tx) = app.view.get(app.sel).cloned() {
@@ -467,9 +588,11 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                             )
                         };
                         next = Mode::ConfirmDelete {
-                            id: tx.id,
-                            pair_id: tx.pair_id,
                             label,
+                            action: DeleteAction::Tx {
+                                id: tx.id,
+                                pair_id: tx.pair_id,
+                            },
                         };
                     }
                 }
@@ -703,25 +826,117 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             }
             Ok(false)
         }
-        Mode::ConfirmDelete { id, pair_id, label } => {
+        Mode::ConfirmDelete { label, action } => {
             match k.code {
                 KeyCode::Char('s') | KeyCode::Char('y') | KeyCode::Char('S') | KeyCode::Char('Y') => {
-                    if let Some(pid) = pair_id {
-                        db::delete_pair(app.conn, pid)?;
-                    } else {
-                        db::delete_tx(app.conn, id)?;
+                    match action {
+                        DeleteAction::Tx { id, pair_id } => {
+                            if let Some(pid) = pair_id {
+                                db::delete_pair(app.conn, pid)?;
+                            } else {
+                                db::delete_tx(app.conn, id)?;
+                            }
+                            app.message = Some("transação excluída".into());
+                        }
+                        DeleteAction::Fixed { id } => {
+                            db::delete_fixed(app.conn, id)?;
+                            app.message = Some("despesa fixa excluída".into());
+                        }
+                        DeleteAction::Unlink { tx_id } => {
+                            db::delete_tx(app.conn, tx_id)?;
+                            app.message = Some("pagamento desfeito — ocorrência voltou a pendente".into());
+                        }
                     }
                     app.reload()?;
-                    app.message = Some("transação excluída".into());
-                }
-                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
-                    app.mode = Mode::ConfirmDelete { id, pair_id, label };
-                    return Ok(false);
+                    if app.sel >= app.len() {
+                        app.sel = app.len().saturating_sub(1);
+                    }
                 }
                 _ => {
-                    app.mode = Mode::ConfirmDelete { id, pair_id, label };
+                    app.mode = Mode::ConfirmDelete { label, action };
                     return Ok(false);
                 }
+            }
+            Ok(false)
+        }
+        Mode::FixedForm(mut f) => {
+            let mut keep = true;
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down => {
+                    f.focus = (f.focus + 1) % 6;
+                    f.error = None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    f.focus = (f.focus + 5) % 6;
+                    f.error = None;
+                }
+                KeyCode::Enter => match save_fixed_form(app, &mut f) {
+                    Ok(msg) => {
+                        app.message = Some(msg);
+                        keep = false;
+                    }
+                    Err(e) => f.error = Some(e.to_string()),
+                },
+                KeyCode::Left | KeyCode::Right => {
+                    let d = if k.code == KeyCode::Right { 1 } else { -1 };
+                    match f.focus {
+                        3 => {
+                            let n = app.accounts_lite.len();
+                            if n > 0 {
+                                f.acc_idx = ((f.acc_idx as i32 + d).rem_euclid(n as i32)) as usize;
+                            }
+                        }
+                        5 => f.enabled = !f.enabled,
+                        _ => {}
+                    }
+                }
+                KeyCode::Char(' ') => match f.focus {
+                    0 => f.name.push(' '),
+                    4 => f.category.push(' '),
+                    5 => f.enabled = !f.enabled,
+                    _ => {}
+                },
+                KeyCode::Backspace => match f.focus {
+                    0 => {
+                        f.name.pop();
+                    }
+                    1 => {
+                        f.amount.pop();
+                    }
+                    2 => {
+                        f.day.pop();
+                    }
+                    4 => {
+                        f.category.pop();
+                    }
+                    _ => {}
+                },
+                KeyCode::Char(c) => {
+                    if k.modifiers.contains(KeyModifiers::CONTROL) {
+                        if c == 'u' {
+                            match f.focus {
+                                0 => f.name.clear(),
+                                1 => f.amount.clear(),
+                                2 => f.day.clear(),
+                                4 => f.category.clear(),
+                                _ => {}
+                            }
+                        }
+                    } else if !c.is_control() {
+                        match f.focus {
+                            0 => f.name.push(c),
+                            1 => f.amount.push(c),
+                            2 => f.day.push(c),
+                            4 => f.category.push(c),
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::FixedForm(f);
             }
             Ok(false)
         }
@@ -778,6 +993,8 @@ fn save_tx_form(app: &mut App, f: &mut TxForm) -> Result<String> {
                     amount: signed,
                     excluded,
                     pair_id: None,
+                    fixed_expense_id: f.fixed_link.as_ref().map(|(id, _)| *id),
+                    fixed_ref: f.fixed_link.as_ref().map(|(_, r)| r.clone()),
                 },
             )?;
             msg = format!("{} salva: {}", f.kind.label().to_lowercase(), description);
@@ -800,6 +1017,8 @@ fn save_tx_form(app: &mut App, f: &mut TxForm) -> Result<String> {
                     amount: -to_units(amount, &acc.kind),
                     excluded,
                     pair_id: Some(pid),
+                    fixed_expense_id: None,
+                    fixed_ref: None,
                 },
             )?;
             db::insert_tx(
@@ -812,6 +1031,8 @@ fn save_tx_form(app: &mut App, f: &mut TxForm) -> Result<String> {
                     amount: to_units(to_amount, &to.kind),
                     excluded,
                     pair_id: Some(pid),
+                    fixed_expense_id: None,
+                    fixed_ref: None,
                 },
             )?;
             msg = format!("transferência salva: {} → {}", acc.name, to.name);
@@ -841,6 +1062,58 @@ fn save_acc_form(app: &mut App, f: &mut AccForm) -> Result<String> {
     db::get_or_create_account(app.conn, &name, kind, &cur)?;
     app.reload()?;
     Ok(format!("conta criada: {name} [{cur}]"))
+}
+
+fn shift_month(m: &str, delta: i32) -> String {
+    let base = NaiveDate::parse_from_str(&format!("{m}-01"), "%Y-%m-%d")
+        .unwrap_or_else(|_| NaiveDate::from_ymd_opt(2026, 1, 1).unwrap());
+    let nd = if delta >= 0 {
+        base.checked_add_months(Months::new(delta as u32))
+    } else {
+        base.checked_sub_months(Months::new((-delta) as u32))
+    }
+    .unwrap_or(base);
+    nd.format("%Y-%m").to_string()
+}
+
+fn save_fixed_form(app: &mut App, f: &mut FixedForm) -> Result<String> {
+    let name = f.name.trim().to_string();
+    if name.is_empty() {
+        anyhow::bail!("nome vazio");
+    }
+    let amount = parse_amount(&f.amount).ok_or_else(|| anyhow::anyhow!("valor inválido (ex.: 206.90)"))?;
+    let day: i64 = f
+        .day
+        .trim()
+        .parse()
+        .map_err(|_| anyhow::anyhow!("dia inválido (1 a 28)"))?;
+    if !(1..=28).contains(&day) {
+        anyhow::bail!("dia deve ser entre 1 e 28");
+    }
+    if app.accounts_lite.is_empty() {
+        anyhow::bail!("nenhuma conta cadastrada");
+    }
+    let acc = app.accounts_lite[f.acc_idx.min(app.accounts_lite.len() - 1)].clone();
+    let cat_id = if f.category.trim().is_empty() {
+        None
+    } else {
+        Some(db::get_or_create_category(app.conn, f.category.trim())?)
+    };
+    let nf = db::NewFixed {
+        name: name.clone(),
+        amount: to_units(amount, &acc.kind),
+        day,
+        account_id: acc.id,
+        category_id: cat_id,
+        enabled: f.enabled,
+    };
+    if let Some(id) = f.editing_id {
+        db::update_fixed(app.conn, id, &nf)?;
+    } else {
+        db::insert_fixed(app.conn, &nf)?;
+    }
+    app.reload()?;
+    Ok(format!("despesa fixa salva: {name}"))
 }
 
 fn draw(f: &mut Frame, app: &mut App) {
@@ -876,6 +1149,7 @@ fn draw(f: &mut Frame, app: &mut App) {
     match &app.mode {
         Mode::TxForm(fm) => draw_tx_form(f, app, fm),
         Mode::AccForm(fm) => draw_acc_form(f, fm),
+        Mode::FixedForm(fm) => draw_fixed_form(f, app, fm),
         Mode::ConfirmDelete { label, .. } => {
             let area = centered_rect(f.area(), 60, 7);
             f.render_widget(Clear, area);
@@ -898,6 +1172,9 @@ fn draw(f: &mut Frame, app: &mut App) {
     let help = match &app.mode {
         Mode::Normal if app.tab == 1 => {
             "a nova · e editar · d excluir · / buscar · f conta · c categoria · x limpar filtros · Tab abas · q sair"
+        }
+        Mode::Normal if app.tab == 2 => {
+            "a nova fixa · e editar · d excluir · Enter/p pagar ou desfazer · [ ] mudar mês · Tab abas · q sair"
         }
         Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · Tab abas · q sair",
         Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · q sair",
@@ -1050,35 +1327,100 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
+    let visible = area.height.saturating_sub(3) as usize;
+    if app.sel < app.offset {
+        app.offset = app.sel;
+    }
+    if visible > 1 && app.sel >= app.offset + visible - 1 {
+        app.offset = app.sel + 2 - visible;
+    }
+
+    let mut total_fiat = 0i64;
+    let mut paid_fiat = 0i64;
+    let mut active = 0usize;
+    let mut paid_count = 0usize;
+    for x in &app.fixed {
+        if !x.enabled {
+            continue;
+        }
+        active += 1;
+        if x.account_kind != "btc" {
+            total_fiat += x.amount;
+            if app.fixed_paid.contains_key(&x.id) {
+                paid_fiat += x.amount;
+            }
+        }
+        if app.fixed_paid.contains_key(&x.id) {
+            paid_count += 1;
+        }
+    }
+    let title = format!(
+        "Fixos · {} · pagos {}/{} · {} de {}",
+        app.fixed_month,
+        paid_count,
+        active,
+        db::fmt_brl(paid_fiat),
+        db::fmt_brl(total_fiat)
+    );
+
     if app.fixed.is_empty() {
-        let p = Paragraph::new("Nenhuma despesa fixa cadastrada ainda.")
-            .block(Block::default().borders(Borders::ALL).title("Fixos"))
+        let p = Paragraph::new("Nenhuma despesa fixa cadastrada — tecle a para criar.")
+            .block(Block::default().borders(Borders::ALL).title(title))
             .wrap(Wrap { trim: true });
         f.render_widget(p, area);
         return;
     }
+
+    let header = Row::new(vec!["Status", "Nome", "Dia", "Valor", "Conta", "Categoria"])
+        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let rows: Vec<Row> = app
         .fixed
         .iter()
         .map(|x| {
+            let paid = app.fixed_paid.contains_key(&x.id);
+            let (status_txt, status_color) = if !x.enabled {
+                ("inativa", Color::DarkGray)
+            } else if paid {
+                ("● PAGO", Color::Green)
+            } else {
+                ("○ PENDENTE", Color::Yellow)
+            };
+            let base = if x.enabled { Style::default() } else { Style::default().fg(Color::DarkGray) };
             Row::new(vec![
-                Cell::from(x.name.clone()),
-                Cell::from(format!("dia {}", x.day)),
-                Cell::from(db::fmt_brl(x.amount_cents)),
+                Cell::from(status_txt).style(Style::default().fg(status_color)),
+                Cell::from(trunc(&x.name, 26)),
+                Cell::from(format!("{:02}", x.day)),
+                Cell::from(db::fmt_amount(&x.account_kind, x.amount)),
+                Cell::from(x.account_name.clone()),
+                Cell::from(x.category_name.clone()),
             ])
+            .style(base)
         })
         .collect();
+
     let table = Table::new(
         rows,
         [
+            Constraint::Length(12),
             Constraint::Min(20),
-            Constraint::Length(10),
-            Constraint::Length(16),
+            Constraint::Length(4),
+            Constraint::Length(14),
+            Constraint::Length(14),
+            Constraint::Length(14),
         ],
     )
-    .header(Row::new(vec!["Nome", "Dia", "Valor"]).style(Style::default().fg(Color::Cyan)))
-    .block(Block::default().borders(Borders::ALL).title("Fixos"));
-    f.render_widget(table, area);
+    .header(header)
+    .block(Block::default().borders(Borders::ALL).title(title))
+    .row_highlight_style(
+        Style::default()
+            .bg(Color::Rgb(40, 40, 60))
+            .add_modifier(Modifier::BOLD),
+    );
+
+    let sel = if app.fixed.is_empty() { None } else { Some(app.sel) };
+    let mut st = TableState::default().with_selected(sel);
+    *st.offset_mut() = app.offset;
+    f.render_stateful_widget(table, area, &mut st);
 }
 
 fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
@@ -1222,6 +1564,44 @@ fn draw_acc_form(f: &mut Frame, fm: &AccForm) {
             },
         ]),
     ];
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
+    let area = centered_rect(f.area(), 62, 12);
+    f.render_widget(Clear, area);
+    let title = if fm.editing_id.is_some() { "Editar despesa fixa" } else { "Nova despesa fixa" };
+    let block = Block::default().borders(Borders::ALL).title(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let labels = ["Nome", "Valor", "Dia", "Conta", "Categoria", "Ativa"];
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, lab) in labels.iter().enumerate() {
+        let is_f = fm.focus == i;
+        let value = match i {
+            0 => input_span(&fm.name, is_f, true),
+            1 => input_span(&fm.amount, is_f, true),
+            2 => input_span(&fm.day, is_f, true),
+            3 => {
+                let name = app
+                    .accounts_lite
+                    .get(fm.acc_idx)
+                    .map(|a| format!("{} [{}]", a.name, a.currency))
+                    .unwrap_or_else(|| "(sem contas)".into());
+                input_span(&format!("‹ {name} ›"), is_f, false)
+            }
+            4 => input_span(&fm.category, is_f, true),
+            _ => input_span(if fm.enabled { "[x] Sim" } else { "[ ] Não" }, is_f, false),
+        };
+        lines.push(Line::from(vec![
+            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
+            value,
+        ]));
+    }
     if let Some(err) = &fm.error {
         lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
     }

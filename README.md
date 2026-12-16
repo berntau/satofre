@@ -97,12 +97,23 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `f` | Transações | filtrar por conta (cicla: todas → cada conta) |
 | `c` | Transações | filtrar por categoria |
 | `x` / `Esc` | Transações | limpar filtros |
+| `a` / `e` / `d` | Fixos | nova despesa fixa · editar · excluir |
+| `Enter` / `p` | Fixos | lançar o pagamento do mês (abre a transação pré-preenchida) ou desfazer |
+| `[` / `]` | Fixos | mês anterior / próximo mês |
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
 
 Linhas em cinza na aba Transações são lançamentos **excluídos** (aportes iniciais e transferências
 entre carteiras — contam no saldo, não entram em receita/despesa).
+
+### Despesas fixas
+
+Na aba **Fixos** cada despesa tem uma ocorrência por mês (`[`/`]` navega entre os meses):
+`○ PENDENTE` até você teclar `Enter`/`p`, que abre a transação já preenchida (dia, valor, conta,
+categoria) — ao salvar ela fica **vinculada** (`fixed_expense_id` + `fixed_ref = YYYY-MM`) e a
+ocorrência vira `● PAGO`. `Enter` numa ocorrência paga pergunta se quer desfazer. Parcelamentos
+terminam desmarcando **Ativa** na edição (o histórico continua).
 
 ## Modelo de dados (SQLite)
 
