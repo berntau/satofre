@@ -266,6 +266,29 @@ satofre --db satofre.db decrypt      # volta para texto claro
 - [x] Servidor MCP local (HTTP JSON-RPC) e modo privacidade (`o` oculta os valores)
 - [ ] Cotação automática do BTC (opcional, desligável)
 
+## Roadmap da aba Relatórios (paridade com o Valt)
+
+- [x] **R0 — base** (feito): patrimônio hoje, máxima histórica, stack máximo, resumo do mês
+  (receitas/despesas/sobra, fluxo BTC, resultado total, stack no mês), despesas por categoria,
+  evolução mensal e modo privacidade (`o`).
+- [ ] **R1 — fundamentos**: gravar *snapshots* diários de patrimônio (fiat, sats, ativos, preço BTC)
+  e permitir cadastrar/importar preços de BTC em lote → evolução confiável sem meses `—`.
+- [ ] **R2 — resumo, ATH e stack completos**: net worth em R$/sats/USD + ativos; ATH com maior
+  drawdown (data/%), dias submerso e preço do BTC para voltar ao ATH; stack com % do supply e
+  "ranking global"; estatísticas (mediana de despesas 12m e YoY, mediana em sats, cobertura do
+  patrimônio em meses).
+- [ ] **R3 — fluxo do mês**: Monthly Totals (patrimônio, ativos, % vs mês anterior, % vs ano
+  anterior, receitas/despesas fiat, BTC comprado/vendido/renda/despesas, totais); Burn rate
+  (gasto até agora, média diária, projeção do mês, mediana 12m); Fixas vs variáveis.
+- [ ] **R4 — sats e categorias**: Sats earned & spent por mês (fiat convertido pelo preço da
+  data); Stack velocity (ganhos − gastos + compras − vendas); By categories com receitas e
+  despesas; filtro de categorias excluídas dos analytics.
+- [ ] **R5 — gráficos e navegação**: Wealth Overview com período diário/semanal/mensal/anual e
+  séries Total/Fiat/BTC; dashboard em painéis roláveis; Simulated Prices; ferramentas MCP para
+  todos os relatórios.
+- [ ] **R6 — opcional**: indicadores macro (Mayer, Rainbow, Fear & Greed, dominância, 200W MA,
+  RSI, Pi Cycle, Power Law, drawdown, Puell) e relatórios de empréstimos/alavancagem.
+
 ## Estrutura
 
 ```
