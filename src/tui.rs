@@ -5,7 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{
+    self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+    KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
 use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
@@ -13,10 +16,11 @@ use crossterm::terminal::{
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::symbols::Marker;
 use ratatui::text::{Line, Span, Text};
 use ratatui::widgets::{
-    Block, BorderType, Borders, Cell, Clear, Padding, Paragraph, Row, Sparkline, Table, TableState,
-    Wrap,
+    Axis, Block, BorderType, Borders, Cell, Chart, Clear, Dataset, GraphType, Padding, Paragraph,
+    Row, Table, TableState, Wrap,
 };
 use ratatui::{Frame, Terminal};
 use rusqlite::Connection;
@@ -235,6 +239,12 @@ struct App<'a> {
     prof_lines: Vec<db::ProfileLine>,
     profile_open: Option<i64>,
     report_page: usize,
+    evo_months: usize,
+    show_help: bool,
+    help_scroll: usize,
+    tab_hits: Vec<Rect>,
+    page_hits: Vec<Rect>,
+    list_area: Option<Rect>,
     price: Option<f64>,
     mode: Mode,
     f_account: Option<i64>,
@@ -280,6 +290,12 @@ impl<'a> App<'a> {
             prof_lines: vec![],
             profile_open: None,
             report_page: 0,
+            evo_months: 24,
+            show_help: false,
+            help_scroll: 0,
+            tab_hits: Vec::new(),
+            page_hits: Vec::new(),
+            list_area: None,
             price: None,
             mode: Mode::Normal,
             f_account: None,
@@ -652,7 +668,7 @@ pub fn toggle_mcp(app: &mut App) {
 pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
-    execute!(stdout, EnterAlternateScreen, SetTitle("satofre"))?;
+    execute!(stdout, EnterAlternateScreen, EnableMouseCapture, SetTitle("satofre"))?;
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
@@ -671,7 +687,11 @@ pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) ->
     }
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    execute!(
+        terminal.backend_mut(),
+        DisableMouseCapture,
+        LeaveAlternateScreen
+    )?;
     terminal.show_cursor()?;
     res
 }
@@ -681,13 +701,17 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &
         terminal.draw(|f| draw(f, app))?;
 
         if event::poll(Duration::from_millis(250))? {
-            if let Event::Key(k) = event::read()? {
-                if k.kind == KeyEventKind::Release {
-                    continue;
+            match event::read()? {
+                Event::Key(k) => {
+                    if k.kind == KeyEventKind::Release {
+                        continue;
+                    }
+                    if handle_key(app, k)? {
+                        break;
+                    }
                 }
-                if handle_key(app, k)? {
-                    break;
-                }
+                Event::Mouse(m) => handle_mouse(app, m)?,
+                _ => {}
             }
         }
 
@@ -706,8 +730,103 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &
     Ok(())
 }
 
+fn rect_contains(r: &Rect, col: u16, row: u16) -> bool {
+    col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
+}
+
+fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
+    if app.show_help {
+        match m.kind {
+            MouseEventKind::ScrollDown => {
+                app.help_scroll = app.help_scroll.saturating_add(2);
+            }
+            MouseEventKind::ScrollUp => {
+                app.help_scroll = app.help_scroll.saturating_sub(2);
+            }
+            _ => {}
+        }
+        return Ok(());
+    }
+    if !matches!(app.mode, Mode::Normal) {
+        return Ok(());
+    }
+    match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            if let Some(i) = app
+                .tab_hits
+                .iter()
+                .position(|r| rect_contains(r, m.column, m.row))
+            {
+                app.set_tab(i);
+                return Ok(());
+            }
+            if let Some(i) = app
+                .page_hits
+                .iter()
+                .position(|r| rect_contains(r, m.column, m.row))
+            {
+                app.report_page = i;
+                return Ok(());
+            }
+            if let Some(area) = app.list_area {
+                // linha 0 é a borda superior, linha 1 é o cabeçalho da tabela
+                let top = area.y + 2;
+                let bottom = area.y + area.height.saturating_sub(1);
+                if m.row >= top && m.row < bottom {
+                    let idx = app.offset + (m.row - top) as usize;
+                    if idx < app.len() {
+                        app.sel = idx;
+                    }
+                }
+            }
+        }
+        MouseEventKind::ScrollDown => {
+            if app.tab <= 4 {
+                app.move_sel(3);
+            }
+        }
+        MouseEventKind::ScrollUp => {
+            if app.tab <= 4 {
+                app.move_sel(-3);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Retorna true se deve sair.
 fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
+    // Ctrl+C sai de qualquer tela (inclusive formulários e busca)
+    if k.modifiers.contains(KeyModifiers::CONTROL)
+        && matches!(k.code, KeyCode::Char('c') | KeyCode::Char('C'))
+    {
+        return Ok(true);
+    }
+    // Overlay de ajuda: só ?/Esc/q/Enter fecham; j/k/PgUp/PgDn rolam
+    if app.show_help {
+        match k.code {
+            KeyCode::Char('?') | KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+                app.show_help = false;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                app.help_scroll = app.help_scroll.saturating_add(1);
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                app.help_scroll = app.help_scroll.saturating_sub(1);
+            }
+            KeyCode::PageDown => {
+                app.help_scroll = app.help_scroll.saturating_add(8);
+            }
+            KeyCode::PageUp => {
+                app.help_scroll = app.help_scroll.saturating_sub(8);
+            }
+            KeyCode::Home => app.help_scroll = 0,
+            KeyCode::End => app.help_scroll = app.help_scroll.saturating_add(999),
+            _ => {}
+        }
+        return Ok(false);
+    }
     let mode = std::mem::replace(&mut app.mode, Mode::Normal);
     match mode {
         Mode::Normal => {
@@ -738,11 +857,48 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         app.message = Some("filtros limpos".into());
                     }
                 }
-                KeyCode::Tab | KeyCode::Right | KeyCode::Char('l') => {
-                    app.set_tab((app.tab + 1) % 6)
+                KeyCode::Tab => app.set_tab((app.tab + 1) % 6),
+                KeyCode::BackTab => app.set_tab((app.tab + 5) % 6),
+                KeyCode::Right | KeyCode::Char('l') if app.tab == 5 => {
+                    app.report_page = (app.report_page + 1) % 5;
                 }
-                KeyCode::BackTab | KeyCode::Left | KeyCode::Char('h') => {
-                    app.set_tab((app.tab + 5) % 6)
+                KeyCode::Left | KeyCode::Char('h') if app.tab == 5 => {
+                    app.report_page = (app.report_page + 4) % 5;
+                }
+                KeyCode::Left | KeyCode::Char('h') if app.tab == 4 && app.profile_open.is_some() => {
+                    app.profile_open = None;
+                    app.prof_lines.clear();
+                    app.sel = 0;
+                    app.offset = 0;
+                }
+                KeyCode::Right | KeyCode::Char('l')
+                    if app.tab == 4 && app.profile_open.is_some() => {}
+                KeyCode::Right | KeyCode::Char('l')
+                    if app.tab == 4 && app.profile_open.is_none() =>
+                {
+                    if let Some(p) = app.profiles.get(app.sel).cloned() {
+                        app.profile_open = Some(p.id);
+                        app.prof_lines = db::profile_lines(app.conn, p.id)?;
+                        app.sel = 0;
+                        app.offset = 0;
+                    }
+                }
+                KeyCode::Right | KeyCode::Char('l') => app.set_tab((app.tab + 1) % 6),
+                KeyCode::Left | KeyCode::Char('h') => app.set_tab((app.tab + 5) % 6),
+                KeyCode::Char('?') => {
+                    app.show_help = true;
+                    app.help_scroll = 0;
+                }
+                KeyCode::Char('g') if app.tab <= 4 => app.sel = 0,
+                KeyCode::Char('G') if app.tab <= 4 => app.sel = app.len().saturating_sub(1),
+                KeyCode::Char('t') if app.tab == 5 && app.report_page == 4 => {
+                    const PERIODS: [usize; 4] = [6, 12, 24, 60];
+                    let idx = PERIODS
+                        .iter()
+                        .position(|x| *x == app.evo_months)
+                        .unwrap_or(2);
+                    app.evo_months = PERIODS[(idx + 1) % PERIODS.len()];
+                    app.message = Some(format!("período do gráfico: {} meses", app.evo_months));
                 }
                 KeyCode::Char('1') => app.set_tab(0),
                 KeyCode::Char('2') => app.set_tab(1),
@@ -1003,6 +1159,12 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Enter => {}
                 KeyCode::Backspace => {
                     app.f_search.pop();
+                    app.sel = 0;
+                    app.offset = 0;
+                    app.apply_filters();
+                }
+                KeyCode::Char('u') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    app.f_search.clear();
                     app.sel = 0;
                     app.offset = 0;
                     app.apply_filters();
@@ -1744,8 +1906,12 @@ fn save_line_form(app: &mut App, f: &mut LineForm) -> Result<String> {
 }
 
 fn fmt_int(n: i64) -> String {
-    let s = n.to_string();
+    let neg = n < 0;
+    let s = n.unsigned_abs().to_string();
     let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
     let len = s.len();
     for (i, ch) in s.chars().enumerate() {
         if i > 0 && (len - i) % 3 == 0 {
@@ -1870,6 +2036,9 @@ fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
 
 fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    app.tab_hits.clear();
+    app.page_hits.clear();
+    app.list_area = None;
     f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
 
     let chunks = Layout::vertical([
@@ -1894,14 +2063,24 @@ fn draw(f: &mut Frame, app: &mut App) {
         Span::styled("satofre", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
         Span::raw("  "),
     ];
+    let mut cursor_x = chunks[0].x
+        + spans
+            .iter()
+            .map(|sp| sp.width() as u16)
+            .sum::<u16>();
     for (i, (k, name)) in names.iter().enumerate() {
+        let label = format!(" {k} {name} ");
+        let w = label.chars().count() as u16;
+        app.tab_hits
+            .push(Rect::new(cursor_x, chunks[0].y, w, 1));
+        cursor_x = cursor_x.saturating_add(w + 1);
         if i == app.tab {
             spans.push(Span::styled(
-                format!(" {k} {name} "),
+                label,
                 Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(format!(" {k} {name} "), Style::default().fg(MUTED)));
+            spans.push(Span::styled(label, Style::default().fg(MUTED)));
         }
         spans.push(Span::raw(" "));
     }
@@ -1968,37 +2147,273 @@ fn draw(f: &mut Frame, app: &mut App) {
         _ => {}
     }
 
-    // ---------- rodapé: dicas + mensagem
-    let help = match &app.mode {
-        Mode::Normal if app.tab == 1 => {
-            "a nova · e editar · d excluir · / buscar · f conta · c categoria · x limpar · Tab abas · q sair"
-        }
-        Mode::Normal if app.tab == 2 => {
-            "a nova fixa · e editar · d excluir · Enter pagar/desfazer · [ ] mês · q sair"
-        }
-        Mode::Normal if app.tab == 3 => "a novo ativo · e editar · p preço · d excluir · q sair",
-        Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
-            "a nova linha · e editar · d excluir · Esc voltar · q sair"
-        }
-        Mode::Normal if app.tab == 4 => "a novo perfil · e renomear · d excluir · Enter abrir · q sair",
-        Mode::Normal if app.tab == 5 => "PgUp/PgDn página · [ ] muda o mês · q sair",
-        Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · o ocultar · m MCP · Tab abas · q sair",
-        Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · m MCP · q sair",
-        Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar",
-        _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
-    };
-    let mut foot: Vec<Span> = vec![
-        Span::raw(" "),
-        Span::styled(help, Style::default().fg(DIM)),
-    ];
+    if app.show_help {
+        draw_help(f, app);
+        f.render_widget(Paragraph::new(""), chunks[2]);
+        return;
+    }
+
+    // ---------- rodapé: dicas contextuais à esquerda; mensagem + ? ajuda à direita
+    let is_normal = matches!(app.mode, Mode::Normal);
+    let help = footer_hints(app);
+    let total_w = chunks[2].width as usize;
+    let mut right_spans: Vec<Span> = Vec::new();
+    let mut right_w = 0usize;
     if let Some(m) = &app.message {
-        foot.push(Span::styled("   ·   ", Style::default().fg(DIM)));
-        foot.push(Span::styled(
-            m.clone(),
+        let max_msg = total_w.saturating_sub(20).max(16);
+        let msg = trunc(m, max_msg);
+        right_w += msg.chars().count();
+        right_spans.push(Span::styled(
+            msg,
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ));
     }
-    f.render_widget(Paragraph::new(Line::from(foot)), chunks[2]);
+    if is_normal {
+        if !right_spans.is_empty() {
+            right_spans.push(Span::styled("  ·  ", Style::default().fg(DIM)));
+            right_w += 5;
+        }
+        right_spans.push(Span::styled("? ajuda", Style::default().fg(MUTED)));
+        right_w += 7;
+    }
+    let avail_left = total_w
+        .saturating_sub(right_w + if right_w > 0 { 2 } else { 0 } + 1)
+        .max(8);
+    let help_txt = if help.chars().count() > avail_left {
+        trunc(help, avail_left)
+    } else {
+        help.to_string()
+    };
+    let left_spans: Vec<Span> = vec![
+        Span::raw(" "),
+        Span::styled(help_txt, Style::default().fg(DIM)),
+    ];
+    f.render_widget(Paragraph::new(Line::from(left_spans)), chunks[2]);
+    if !right_spans.is_empty() {
+        f.render_widget(
+            Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
+            chunks[2],
+        );
+    }
+}
+
+fn footer_hints(app: &App) -> &'static str {
+    match &app.mode {
+        Mode::Normal if app.tab == 0 => {
+            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · Tab abas"
+        }
+        Mode::Normal if app.tab == 1 => {
+            "a nova · e/Enter editar · d excluir · / buscar · f conta · c categoria · x limpar"
+        }
+        Mode::Normal if app.tab == 2 => {
+            "a nova fixa · e editar · d excluir · Enter/p pagar·desfazer · [ ] mês"
+        }
+        Mode::Normal if app.tab == 3 => "a novo ativo · e editar · p preço · d excluir",
+        Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
+            "a nova linha · e editar · d excluir · Esc/← voltar aos perfis"
+        }
+        Mode::Normal if app.tab == 4 => {
+            "a novo perfil · e renomear · d excluir · Enter/→ abrir perfil"
+        }
+        Mode::Normal if app.tab == 5 && app.report_page == 4 => {
+            "h l ← → · PgUp/PgDn páginas · t período · [ ] mês · Tab abas"
+        }
+        Mode::Normal if app.tab == 5 => {
+            "h l ← → · PgUp/PgDn páginas · [ ] mês · Tab abas"
+        }
+        Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · m MCP",
+        Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar · Ctrl+U apagar",
+        _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
+    }
+}
+
+fn help_key(k: &str, desc: &str) -> Line<'static> {
+    Line::from(vec![
+        Span::styled(
+            format!("  {:<15}", k),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(desc.to_string(), Style::default().fg(TEXT)),
+    ])
+}
+
+fn help_head(t: &str) -> Line<'static> {
+    Line::from(Span::styled(
+        t.to_string(),
+        Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+    ))
+}
+
+fn help_plain(t: &str) -> Line<'static> {
+    Line::from(Span::styled(format!("  {t}"), Style::default().fg(TEXT)))
+}
+
+fn current_tab_help(app: &App) -> Vec<(&'static str, &'static str)> {
+    match app.tab {
+        0 => vec![
+            ("n", "nova conta (fiat ou bitcoin)"),
+            ("a", "nova transação"),
+            ("j k ↑ ↓", "rolar contas"),
+            ("o", "ocultar valores (privacidade)"),
+        ],
+        1 => vec![
+            ("a", "nova transação"),
+            ("e / Enter", "editar lançamento"),
+            ("d", "excluir (transferência apaga as duas pernas)"),
+            ("/", "buscar descrição, categoria ou conta"),
+            ("f", "filtrar por conta (cicla)"),
+            ("c", "filtrar por categoria (cicla)"),
+            ("x / Esc", "limpar filtros"),
+        ],
+        2 => vec![
+            ("a", "nova despesa fixa"),
+            ("e", "editar"),
+            ("d", "excluir"),
+            ("Enter / p", "pagar o mês ou desfazer pagamento"),
+            ("[ ]", "mês anterior / próximo"),
+        ],
+        3 => vec![
+            ("a", "novo ativo"),
+            ("e", "editar"),
+            ("p", "atualizar preço"),
+            ("d", "excluir"),
+        ],
+        4 => {
+            if app.profile_open.is_some() {
+                vec![
+                    ("a", "nova linha (compra, venda ou posição inicial)"),
+                    ("e", "editar linha"),
+                    ("d", "excluir linha"),
+                    ("Esc / h ←", "voltar aos perfis"),
+                ]
+            } else {
+                vec![
+                    ("a", "novo perfil"),
+                    ("e", "renomear perfil"),
+                    ("d", "excluir perfil"),
+                    ("Enter / l →", "abrir perfil (linhas)"),
+                ]
+            }
+        }
+        5 => vec![
+            ("h l ← →", "página anterior / próxima"),
+            ("PgUp / PgDn", "página anterior / próxima"),
+            ("[ ]", "mudar o mês dos relatórios"),
+            ("t", "período do gráfico (na página Evolução)"),
+        ],
+        _ => vec![],
+    }
+}
+
+fn draw_help(f: &mut Frame, app: &mut App) {
+    let full = f.area();
+    let w = full.width.saturating_sub(4).min(116);
+    let h = full.height.saturating_sub(2).min(34);
+    let area = centered_rect(full, w, h);
+    f.render_widget(Clear, area);
+    let block = panel_block("Ajuda · atalhos");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height < 3 {
+        return;
+    }
+    let body_h = inner.height - 1;
+    let body_area = Rect {
+        height: body_h,
+        ..inner
+    };
+    let cols = Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)])
+        .split(body_area);
+    let tab_name = [
+        "Resumo",
+        "Transações",
+        "Fixos",
+        "Ativos",
+        "Preço Médio",
+        "Relatórios",
+    ][app.tab.min(5)];
+    let mut left: Vec<Line> = Vec::new();
+    left.push(help_head("Navegação"));
+    left.push(help_key("1–6", "ir direto para a aba"));
+    left.push(help_key("Tab/Shift+Tab", "próxima / anterior aba"));
+    left.push(help_key("h l ← →", "abas (em Relatórios: páginas)"));
+    left.push(help_key("j k ↑ ↓", "mover seleção"));
+    left.push(help_key("g / G", "primeiro / último"));
+    left.push(help_key("Home / End", "primeiro / último"));
+    left.push(help_key("PgUp / PgDn", "página (lista ou Relatórios)"));
+    left.push(help_key("?", "esta ajuda"));
+    left.push(help_key("r", "recarregar do banco"));
+    left.push(help_key("o", "modo privacidade (oculta patrimônio)"));
+    left.push(help_key("m", "ligar / desligar MCP"));
+    left.push(help_key("q / Ctrl+C", "sair"));
+    left.push(Line::from(""));
+    left.push(help_head(&format!("Aba atual · {tab_name}")));
+    for (k, d) in current_tab_help(app) {
+        left.push(help_key(k, d));
+    }
+
+    let mut right: Vec<Line> = Vec::new();
+    right.push(help_head("Transações"));
+    right.push(help_plain("a nova · e/Enter editar · d excluir"));
+    right.push(help_plain("/ buscar · f conta · c categoria · x limpar"));
+    right.push(help_head("Fixos"));
+    right.push(help_plain("a nova · e editar · d excluir"));
+    right.push(help_plain("Enter/p pagar ou desfazer · [ ] mês"));
+    right.push(help_head("Ativos"));
+    right.push(help_plain("a novo · e editar · p preço · d excluir"));
+    right.push(help_head("Preço Médio"));
+    right.push(help_plain("a novo · e renomear · d excluir · Enter abrir"));
+    right.push(help_plain("no perfil: a linha · e editar · d excluir · Esc volta"));
+    right.push(help_head("Relatórios"));
+    right.push(help_plain("h l ← → / PgUp/PgDn trocam a página"));
+    right.push(help_plain("[ ] muda o mês · Evolução: t alterna 6/12/24/60 meses"));
+    right.push(help_head("Formulários"));
+    right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
+    right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
+    right.push(help_head("Mouse"));
+    right.push(help_plain("clique nas abas/páginas e nas linhas das listas"));
+    right.push(help_plain("roda do mouse rola as listas"));
+    right.push(help_head("Confirmação de exclusão"));
+    right.push(help_plain("s ou Enter exclui · n ou Esc cancela"));
+
+    let visible = body_h as usize;
+    if inner.width < 100 {
+        // terminal estreito: uma coluna com rolagem vertical
+        let mut all = left;
+        all.push(Line::from(""));
+        all.extend(right);
+        let max_scroll = all.len().saturating_sub(visible);
+        if app.help_scroll > max_scroll {
+            app.help_scroll = max_scroll;
+        }
+        f.render_widget(
+            Paragraph::new(all).scroll((app.help_scroll as u16, 0)),
+            body_area,
+        );
+    } else {
+        let max_lines = left.len().max(right.len());
+        let max_scroll = max_lines.saturating_sub(visible);
+        if app.help_scroll > max_scroll {
+            app.help_scroll = max_scroll;
+        }
+        let scroll = app.help_scroll as u16;
+        f.render_widget(Paragraph::new(left).scroll((scroll, 0)), cols[0]);
+        f.render_widget(Paragraph::new(right).scroll((scroll, 0)), cols[1]);
+    }
+    let hint_area = Rect {
+        x: inner.x,
+        y: inner.y + inner.height - 1,
+        width: inner.width,
+        height: 1,
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "j/k rolar · ? ou Esc fechar",
+            Style::default().fg(DIM),
+        )))
+        .alignment(Alignment::Right),
+        hint_area,
+    );
 }
 
 fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2036,7 +2451,8 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(hero_block, rows_l[0]);
     f.render_widget(Paragraph::new(hero), hero_inner);
 
-    let cols = Layout::horizontal([Constraint::Percentage(52), Constraint::Percentage(48)]).split(rows_l[1]);
+    let cols = Layout::horizontal([Constraint::Percentage(48), Constraint::Percentage(52)]).split(rows_l[1]);
+    app.list_area = Some(cols[0]);
 
     // contas
     if app.accounts.is_empty() {
@@ -2087,36 +2503,224 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
         f.render_stateful_widget(table, cols[0], &mut st);
     }
 
-    // evolução (sparkline)
+    // evolução (gráfico com eixos e rótulos) + últimos meses
     let end_month = Local::now().format("%Y-%m").to_string();
     let series = report::monthly_series(app.conn, &end_month, 12).unwrap_or_default();
-    let data: Vec<u64> = series
-        .iter()
-        .filter(|r| r.value_cents >= 0)
-        .map(|r| r.value_cents as u64)
-        .collect();
-    if data.len() < 2 {
-        let p = Paragraph::new(Span::styled(
-            "sem histórico de preços suficiente — cadastre com: satofre price AAAA-MM-DD valor",
-            Style::default().fg(MUTED),
-        ))
-        .block(panel_block("evolução · 12 meses (R$)"));
-        f.render_widget(p, cols[1]);
+    let known: Vec<&report::MonthRow> = series.iter().filter(|r| r.value_cents >= 0).collect();
+    let mut title = "evolução · 12 meses (R$)".to_string();
+    if known.len() >= 2 {
+        let first = known[0].value_cents;
+        let last = known[known.len() - 1].value_cents;
+        if first > 0 {
+            let pct = (last as f64 / first as f64 - 1.0) * 100.0;
+            title.push_str(&format!(" · {pct:+.1}%"));
+        }
+    }
+    if cols[1].height >= 20 {
+        let rc = Layout::vertical([Constraint::Min(10), Constraint::Length(9)]).split(cols[1]);
+        draw_wealth_chart(f, rc[0], &title, &series, hide);
+        let last6: Vec<&report::MonthRow> = series.iter().rev().take(6).collect();
+        let rows: Vec<Row> = last6
+            .iter()
+            .rev()
+            .map(|r| {
+                let v = if r.value_cents < 0 {
+                    "—".to_string()
+                } else {
+                    v_brl(hide, r.value_cents)
+                };
+                let st = if r.btc_sats < 0 {
+                    "—".to_string()
+                } else {
+                    fmt_int(r.btc_sats)
+                };
+                Row::new(vec![
+                    Cell::from(Span::styled(r.month.clone(), Style::default().fg(MUTED))),
+                    cell_r(v, Style::default().fg(TEXT)),
+                    cell_r(st, Style::default().fg(ACCENT)),
+                ])
+            })
+            .collect();
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Length(9),
+                Constraint::Length(15),
+                Constraint::Length(12),
+            ],
+        )
+        .header(hdr(&[("Mês", false), ("Patrimônio (R$)", true), ("Sats", true)]))
+        .block(panel_block("últimos 6 meses"));
+        f.render_widget(table, rc[1]);
     } else {
-        let title = format!(
-            "evolução · 12 meses (R$) · {} → {}",
-            series.first().map(|r| r.month.as_str()).unwrap_or(""),
-            series.last().map(|r| r.month.as_str()).unwrap_or("")
-        );
-        let spark = Sparkline::default()
-            .data(&data)
-            .style(Style::default().fg(ACCENT))
-            .block(panel_block(&title));
-        f.render_widget(spark, cols[1]);
+        draw_wealth_chart(f, cols[1], &title, &series, hide);
     }
 }
 
+fn month_short(m: &str) -> String {
+    let parts: Vec<&str> = m.split('-').collect();
+    if parts.len() != 2 {
+        return m.to_string();
+    }
+    let mon: usize = parts[1].parse().unwrap_or(0);
+    let names = [
+        "jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez",
+    ];
+    let name = names.get(mon.saturating_sub(1)).copied().unwrap_or("?");
+    let yy = if parts[0].len() >= 4 {
+        &parts[0][2..4]
+    } else {
+        parts[0]
+    };
+    format!("{name}/{yy}")
+}
+
+fn fmt_axis_reais(v: f64) -> String {
+    let a = v.abs();
+    if a >= 1_000_000.0 {
+        format!("R$ {:.1}M", v / 1_000_000.0).replace('.', ",")
+    } else if a >= 1_000.0 {
+        format!("R$ {:.1}k", v / 1_000.0).replace('.', ",")
+    } else {
+        format!("R$ {v:.0}")
+    }
+}
+
+/// Gráfico de linha do patrimônio mensal com eixos, escala em R$ e meses.
+/// Meses sem dado (`value_cents < 0`) quebram a linha em vez de interpolar.
+fn draw_wealth_chart(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    series: &[report::MonthRow],
+    hide: bool,
+) {
+    let known: Vec<(usize, i64)> = series
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.value_cents >= 0)
+        .map(|(i, r)| (i, r.value_cents))
+        .collect();
+    if known.is_empty() || series.len() < 2 {
+        let msg = if known.is_empty() {
+            "sem histórico suficiente — cadastre preços com: satofre price AAAA-MM-DD valor (ou price-import)"
+        } else {
+            "apenas 1 mês com dados — cadastre mais preços para ver a evolução"
+        };
+        let p = Paragraph::new(Span::styled(msg, Style::default().fg(MUTED)))
+            .wrap(Wrap { trim: true })
+            .block(panel_block(title));
+        f.render_widget(p, area);
+        return;
+    }
+    let n = series.len();
+    let min_c = known.iter().map(|(_, v)| *v).min().unwrap_or(0);
+    let max_c = known.iter().map(|(_, v)| *v).max().unwrap_or(0);
+    let span = (max_c - min_c).max(1) as f64;
+    let pad = (span * 0.08).max(100.0);
+    let lo = ((min_c as f64 - pad) / 100.0).max(0.0);
+    let hi = (max_c as f64 + pad) / 100.0;
+    let mid = (lo + hi) / 2.0;
+
+    let mut segments: Vec<Vec<(f64, f64)>> = Vec::new();
+    let mut cur_pts: Vec<(f64, f64)> = Vec::new();
+    for (i, r) in series.iter().enumerate() {
+        if r.value_cents >= 0 {
+            cur_pts.push((i as f64, r.value_cents as f64 / 100.0));
+        } else if !cur_pts.is_empty() {
+            segments.push(std::mem::take(&mut cur_pts));
+        }
+    }
+    if !cur_pts.is_empty() {
+        segments.push(cur_pts);
+    }
+    let mut single_pts: Vec<(f64, f64)> = Vec::new();
+    let mut datasets: Vec<Dataset> = Vec::new();
+    for seg in &segments {
+        if seg.len() >= 2 {
+            datasets.push(
+                Dataset::default()
+                    .marker(Marker::Braille)
+                    .graph_type(GraphType::Line)
+                    .style(Style::default().fg(ACCENT))
+                    .data(seg),
+            );
+        } else if seg.len() == 1 {
+            single_pts.push(seg[0]);
+        }
+    }
+    if !single_pts.is_empty() {
+        datasets.push(
+            Dataset::default()
+                .marker(Marker::Dot)
+                .graph_type(GraphType::Scatter)
+                .style(Style::default().fg(ACCENT))
+                .data(&single_pts),
+        );
+    }
+
+    let n_lbl = if area.width >= 96 {
+        5
+    } else if area.width >= 50 {
+        4
+    } else {
+        3
+    }
+    .min(n);
+    let fracs: &[f64] = match n_lbl {
+        5 => &[0.0, 0.3, 0.5, 0.7, 1.0],
+        4 => &[0.0, 0.375, 0.625, 1.0],
+        3 => &[0.0, 0.5, 1.0],
+        _ => &[0.0, 1.0],
+    };
+    let xlabels: Vec<Line> = fracs
+        .iter()
+        .map(|fr| {
+            let idx = ((n - 1) as f64 * fr).round() as usize;
+            Line::from(Span::styled(
+                month_short(&series[idx].month),
+                Style::default().fg(MUTED),
+            ))
+        })
+        .collect();
+    let ylabel = |v: f64| -> Line<'static> {
+        let txt = if hide {
+            "••••".to_string()
+        } else {
+            fmt_axis_reais(v)
+        };
+        Line::from(Span::styled(txt, Style::default().fg(MUTED)))
+    };
+    let ylabels = vec![ylabel(lo), ylabel(mid), ylabel(hi)];
+    let chart = Chart::new(datasets)
+        .block(panel_block(title))
+        .x_axis(
+            Axis::default()
+                .bounds([0.0, (n - 1) as f64])
+                .style(Style::default().fg(BORDER))
+                .labels(xlabels),
+        )
+        .y_axis(
+            Axis::default()
+                .bounds([lo, hi])
+                .style(Style::default().fg(BORDER))
+                .labels(ylabels),
+        );
+    f.render_widget(chart, area);
+}
+
 fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
+    let searching = matches!(app.mode, Mode::Search);
+    let show_bar = searching || app.has_filter();
+    let area = if show_bar {
+        let chunks = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).split(area);
+        draw_tx_filter_bar(f, app, chunks[0], searching);
+        app.list_area = Some(chunks[1]);
+        chunks[1]
+    } else {
+        app.list_area = Some(area);
+        area
+    };
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2125,26 +2729,17 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
         app.offset = app.sel + 2 - visible;
     }
 
-    let mut title = format!("Transações · {} de {}", app.view.len(), app.txs.len());
-    if let Some(id) = app.f_account {
-        if let Some(a) = app.accounts_lite.iter().find(|a| a.id == id) {
-            title.push_str(&format!(" · conta: {}", a.name));
-        }
-    }
-    if let Some(c) = &app.f_category {
-        title.push_str(&format!(" · categoria: {c}"));
-    }
-    if !app.f_search.is_empty() {
-        title.push_str(&format!(
-            " · busca: \"{}\"{}",
-            app.f_search,
-            if matches!(app.mode, Mode::Search) { "_" } else { "" }
-        ));
-    }
+    let title = if show_bar {
+        "Transações".to_string()
+    } else {
+        format!("Transações · {} de {}", app.view.len(), app.txs.len())
+    };
 
     if app.view.is_empty() {
         let msg = if app.txs.is_empty() {
             "Nenhuma transação — tecle a para lançar a primeira."
+        } else if searching {
+            "Nenhuma transação com essa busca — ajuste o texto ou Esc para limpar."
         } else {
             "Nenhuma transação com esses filtros — tecle x para limpar."
         };
@@ -2202,7 +2797,66 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(table, area, &mut st);
 }
 
+fn draw_tx_filter_bar(f: &mut Frame, app: &App, area: Rect, searching: bool) {
+    let mut spans: Vec<Span> = vec![Span::raw(" ")];
+    spans.push(Span::styled(
+        " / ",
+        Style::default()
+            .fg(if searching { ACCENT } else { MUTED })
+            .add_modifier(Modifier::BOLD),
+    ));
+    if searching {
+        if app.f_search.is_empty() {
+            spans.push(Span::styled(
+                " buscar descrição, categoria ou conta…▏ ".to_string(),
+                Style::default().fg(MUTED).bg(SELBG),
+            ));
+        } else {
+            spans.push(Span::styled(
+                format!(" {}▏ ", app.f_search),
+                Style::default().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        }
+    } else if !app.f_search.is_empty() {
+        spans.push(Span::styled(
+            format!(" busca: \"{}\" ", app.f_search),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    } else {
+        spans.push(Span::styled(" buscar… ", Style::default().fg(DIM)));
+    }
+    spans.push(Span::raw("  "));
+    if let Some(id) = app.f_account {
+        if let Some(a) = app.accounts_lite.iter().find(|a| a.id == id) {
+            spans.push(Span::styled("conta: ", Style::default().fg(MUTED)));
+            spans.push(Span::styled(
+                format!("{} ×", trunc(&a.name, 18)),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::raw("   "));
+        }
+    }
+    if let Some(c) = &app.f_category {
+        spans.push(Span::styled("categoria: ", Style::default().fg(MUTED)));
+        spans.push(Span::styled(
+            format!("{} ×", trunc(c, 18)),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+        spans.push(Span::raw("   "));
+    }
+    let filtered = app.view.len() != app.txs.len();
+    spans.push(Span::styled(
+        format!("{} de {} transações", app.view.len(), app.txs.len()),
+        Style::default().fg(if filtered { ACCENT } else { DIM }),
+    ));
+    if !searching && app.has_filter() {
+        spans.push(Span::styled("  ·  x limpar", Style::default().fg(DIM)));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
 fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
+    app.list_area = Some(area);
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2307,6 +2961,7 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
+    app.list_area = Some(area);
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2489,7 +3144,7 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
             )));
         }
         let chunks = Layout::vertical([Constraint::Length(4), Constraint::Min(3)]).split(area);
-        let head_block = panel_block(&format!("perfil · {pname}"));
+        let head_block = panel_block(&format!("Preço Médio › {pname}"));
         let head_inner = head_block.inner(chunks[0]);
         f.render_widget(head_block, chunks[0]);
         f.render_widget(Paragraph::new(sum_lines), head_inner);
@@ -2535,6 +3190,7 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
         ]))
         .block(panel_block(&format!("linhas ({})", app.prof_lines.len())))
         .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
+        app.list_area = Some(chunks[1]);
         let sel = if app.prof_lines.is_empty() { None } else { Some(app.sel) };
         let mut st = TableState::default().with_selected(sel);
         *st.offset_mut() = app.offset;
@@ -2600,6 +3256,7 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
     ]))
     .block(panel_block(&format!("Preço Médio · {}", app.profiles.len())))
     .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
+    app.list_area = Some(area);
     let sel = if app.profiles.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
     *st.offset_mut() = app.offset;
@@ -2608,23 +3265,50 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
 
 fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     let top = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).split(area);
-    let pages = ["1 Resumo", "2 Mensal", "3 Categorias", "4 Sats", "5 Evolução"];
-    let mut spans: Vec<Span> = vec![Span::raw(" ")];
+    let pages = ["Resumo", "Mensal", "Categorias", "Sats", "Evolução"];
+    let mut spans: Vec<Span> = vec![
+        Span::raw(" "),
+        Span::styled(
+            "Relatórios",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(" › ", Style::default().fg(DIM)),
+    ];
+    let mut cursor_x = top[0].x
+        + spans
+            .iter()
+            .map(|sp| sp.width() as u16)
+            .sum::<u16>();
     for (i, p) in pages.iter().enumerate() {
+        let label = format!(" {p} ");
+        let w = label.chars().count() as u16;
+        app.page_hits.push(Rect::new(cursor_x, top[0].y, w, 1));
+        cursor_x = cursor_x.saturating_add(w + 1);
         if i == app.report_page {
             spans.push(Span::styled(
-                format!(" {p} "),
+                label,
                 Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(format!(" {p} "), Style::default().fg(MUTED)));
+            spans.push(Span::styled(label, Style::default().fg(MUTED)));
         }
         spans.push(Span::raw(" "));
     }
     spans.push(Span::styled(
-        format!("  mês {}  ·  PgUp/PgDn páginas · [ ] muda o mês", app.report_month),
+        format!(" {}/5", app.report_page + 1),
         Style::default().fg(DIM),
     ));
+    spans.push(Span::styled("  ·  mês ", Style::default().fg(DIM)));
+    spans.push(Span::styled(
+        format!("‹ {} ›", app.report_month),
+        Style::default().fg(TEXT),
+    ));
+    if app.report_page == 4 {
+        spans.push(Span::styled(
+            format!("  ·  período {} meses (t)", app.evo_months),
+            Style::default().fg(MUTED),
+        ));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), top[0]);
     let body = top[1];
 
@@ -3220,40 +3904,95 @@ fn draw_reports_sats(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_reports_evolution(f: &mut Frame, app: &mut App, area: Rect) {
-    let series = report::monthly_series(app.conn, &app.report_month, 24).unwrap_or_default();
-    let known: Vec<&report::MonthRow> = series.iter().filter(|r| r.value_cents >= 0).collect();
-    let data: Vec<u64> = known.iter().map(|r| r.value_cents as u64).collect();
-    let chunks = Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).split(area);
-    if data.len() < 2 {
-        let p = Paragraph::new(Span::styled(
-            "sem histórico de preços suficiente — cadastre com: satofre price AAAA-MM-DD valor (ou price-import)",
-            Style::default().fg(MUTED),
-        ))
-        .block(panel_block("Evolução do patrimônio"));
-        f.render_widget(p, area);
-        return;
+    let n = app.evo_months.max(2);
+    let series = report::monthly_series(app.conn, &app.report_month, n).unwrap_or_default();
+    let known: Vec<(usize, i64)> = series
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.value_cents >= 0)
+        .map(|(i, r)| (i, r.value_cents))
+        .collect();
+    let hide = app.hide_values;
+    let chunks = Layout::vertical([Constraint::Min(8), Constraint::Length(4)]).split(area);
+    let period_lbl = if n == 60 {
+        "5 anos".to_string()
+    } else {
+        format!("{n} meses")
+    };
+    let mut title = format!("Evolução do patrimônio · {period_lbl} (R$)");
+    if known.len() >= 2 {
+        let first = known[0].1;
+        let last = known[known.len() - 1].1;
+        if first > 0 {
+            let pct = (last as f64 / first as f64 - 1.0) * 100.0;
+            title.push_str(&format!(" · {pct:+.1}%"));
+        }
     }
-    let spark = Sparkline::default()
-        .data(&data)
-        .style(Style::default().fg(ACCENT))
-        .block(panel_block("Evolução do patrimônio · 24 meses (R$)"));
-    f.render_widget(spark, chunks[0]);
-    let min = known.iter().map(|r| r.value_cents).min().unwrap_or(0);
-    let max = known.iter().map(|r| r.value_cents).max().unwrap_or(0);
-    let first = known.first().map(|r| r.month.as_str()).unwrap_or("");
-    let last = known.last().map(|r| r.month.as_str()).unwrap_or("");
-    let info = Paragraph::new(Line::from(vec![
-        Span::styled(
-            format!("{first} → {last}   mín {}   máx {}", db::fmt_brl(min), db::fmt_brl(max)),
+    draw_wealth_chart(f, chunks[0], &title, &series, hide);
+
+    let mut lines: Vec<Line> = Vec::new();
+    if known.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "sem dados no período — cadastre preços com price-import ou satofre price",
             Style::default().fg(MUTED),
-        ),
-        Span::styled(
-            format!("   ({} meses com dados de preço)", data.len()),
-            Style::default().fg(DIM),
-        ),
-    ]))
-    .block(panel_block("resumo"));
-    f.render_widget(info, chunks[1]);
+        )));
+    } else {
+        let (min_i, min_c) = *known.iter().min_by_key(|(_, v)| *v).unwrap();
+        let (max_i, max_c) = *known.iter().max_by_key(|(_, v)| *v).unwrap();
+        let first_c = known[0].1;
+        let last_c = known[known.len() - 1].1;
+        let first_m = series.first().map(|r| month_short(&r.month)).unwrap_or_default();
+        let last_m = series.last().map(|r| month_short(&r.month)).unwrap_or_default();
+        lines.push(Line::from(vec![
+            Span::styled("Período ", Style::default().fg(MUTED)),
+            Span::styled(format!("{first_m} → {last_m}"), Style::default().fg(TEXT)),
+            Span::styled(
+                format!(" · {} de {} meses com dados", known.len(), n),
+                Style::default().fg(DIM),
+            ),
+            Span::styled("   mín ", Style::default().fg(DIM)),
+            Span::styled(v_brl(hide, min_c), Style::default().fg(TEXT)),
+            Span::styled(
+                format!(" ({})", month_short(&series[min_i].month)),
+                Style::default().fg(MUTED),
+            ),
+            Span::styled("   máx ", Style::default().fg(DIM)),
+            Span::styled(v_brl(hide, max_c), Style::default().fg(TEXT)),
+            Span::styled(
+                format!(" ({})", month_short(&series[max_i].month)),
+                Style::default().fg(MUTED),
+            ),
+        ]));
+        let mut l2: Vec<Span> = vec![Span::styled("Variação ", Style::default().fg(MUTED))];
+        if known.len() >= 2 && first_c > 0 {
+            let pct = (last_c as f64 / first_c as f64 - 1.0) * 100.0;
+            let color = if pct >= 0.0 { GREEN } else { RED };
+            l2.push(Span::styled(
+                format!("{pct:+.1}%"),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ));
+            l2.push(Span::styled(" no período", Style::default().fg(MUTED)));
+            let avg = (known.iter().map(|(_, v)| *v as i128).sum::<i128>()
+                / known.len() as i128) as i64;
+            l2.push(Span::styled("   média ", Style::default().fg(DIM)));
+            l2.push(Span::styled(v_brl(hide, avg), Style::default().fg(TEXT)));
+            l2.push(Span::styled("   último ", Style::default().fg(DIM)));
+            l2.push(Span::styled(v_brl(hide, last_c), Style::default().fg(TEXT)));
+        } else {
+            l2.push(Span::styled(v_brl(hide, last_c), Style::default().fg(TEXT)));
+            l2.push(Span::styled(
+                "  (1 mês com dados — cadastre mais preços para ver a variação)",
+                Style::default().fg(DIM),
+            ));
+        }
+        lines.push(Line::from(l2));
+    }
+    let stats_block = panel_block(&format!(
+        "resumo do período · t alterna 6 / 12 / 24 / 60 meses"
+    ));
+    let inner = stats_block.inner(chunks[1]);
+    f.render_widget(stats_block, chunks[1]);
+    f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_tx_form(f: &mut Frame, app: &App, fm: &TxForm) {

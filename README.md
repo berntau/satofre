@@ -97,10 +97,14 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 
 | Tecla | Onde | Ação |
 |---|---|---|
-| `q` | geral | sair |
-| `Tab` / `←` `→` | geral | trocar de aba |
-| `1` `2` `3` `4` | geral | Resumo · Transações · Fixos · Ativos |
+| `q` / `Ctrl+C` | geral | sair (`Ctrl+C` sai de qualquer tela, inclusive formulários) |
+| `?` | geral | ajuda com todos os atalhos (rolável com `j`/`k`/`PgUp`/`PgDn`; fecha com `?` ou `Esc`) |
+| `1`–`6` | geral | ir direto para a aba: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios |
+| `Tab` / `Shift+Tab` | geral | próxima / anterior aba |
+| `←` `→` / `h` `l` | geral | trocar de aba (em Relatórios: página anterior/próxima) |
 | `↑` `↓` / `j` `k` | listas | rolar seleção |
+| `g` / `G` (`Home` / `End`) | listas | primeiro / último item |
+| `PgUp` / `PgDn` | listas, Relatórios | página (em Relatórios: página anterior/próxima) |
 | `r` | geral | recarregar do banco |
 | `a` | geral | nova transação (despesa, receita ou transferência) |
 | `n` | geral | nova conta (fiat ou bitcoin) |
@@ -114,11 +118,18 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `Enter` / `p` | Fixos | lançar o pagamento do mês (abre a transação pré-preenchida) ou desfazer |
 | `[` / `]` | Fixos | mês anterior / próximo mês |
 | `a` / `e` / `p` / `d` | Ativos | novo ativo · editar · atualizar preço · excluir |
-| `a` / `e` / `d` / `Enter` | Preço Médio | novo perfil · renomear · excluir · abrir perfil (linhas) |
-| `a` / `e` / `d` / `Esc` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
+| `a` / `e` / `d` / `Enter` / `→` | Preço Médio | novo perfil · renomear · excluir · abrir perfil (linhas) |
+| `a` / `e` / `d` / `Esc` / `←` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
 | `[` / `]` | Relatórios | mês anterior / próximo mês |
+| `t` | Relatórios (Evolução) | alterna o período do gráfico (6 / 12 / 24 / 60 meses) |
 | `o` | geral | ocultar / mostrar valores (modo privacidade) |
 | `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no topo) |
+| mouse | geral | clique nas abas, nas páginas de Relatórios e nas linhas das listas; roda do mouse rola as listas |
+
+O rodapé mostra as teclas da aba atual à esquerda e a mensagem + `? ajuda` à direita. Na aba
+Transações, a barra de filtros exibe a busca, os filtros ativos (`conta: … ×`, `categoria: … ×`)
+e a contagem (`7 de 27 transações`). Em Relatórios o topo mostra o caminho
+`Relatórios › página` (também clicável).
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
@@ -149,14 +160,24 @@ cadastrado em `satofre price`.
 
 ### Relatórios (aba 6)
 
-Tudo calculado localmente a partir das transações e da tabela de preços:
+Cinco páginas navegáveis com `←`/`→` (`h`/`l`), `PgUp`/`PgDn` ou clique no topo
+(`Relatórios › página`). Tudo calculado localmente a partir das transações, preços e snapshots:
 
-- **Patrimônio hoje**: contas BRL + BTC valorizado pelo último preço + ativos (convertidos por `fx`)
-- **Máxima histórica (ATH)**: maior patrimônio em R$ e quanto você está abaixo hoje
-- **Stack máximo**: maior quantidade de sats já acumulada, com data e variação
-- **Mês** (`[`/`]` troca): receitas, despesas, sobra e fluxo em BTC (sats recebidos/enviados)
-- **Despesas por categoria** com participação %
-- **Evolução mensal** dos últimos 12 meses (R$ e sats)
+- **Resumo**: patrimônio hoje (R$, sats e USD), contas/BTC/ativos, máxima histórica (ATH) com
+  maior drawdown, dias submerso e preço do BTC para voltar ao ATH, stack máximo com % do supply,
+  mês selecionado (`[`/`]`) com receitas/despesas/sobra/BTC/resultado/stack, estatísticas
+  (mediana de despesas 12m + YoY, mediana em sats, cobertura), despesas por categoria e
+  **gráfico de evolução de 12 meses** com eixos, escala em R$, variação % e tabela dos últimos
+  6 meses
+- **Mensal**: patrimônio, % vs mês anterior e vs ano anterior, receitas, despesas, BTC
+  comprado/vendido/renda/despesas nos últimos 12 meses
+- **Categorias**: despesas e receitas por categoria, burn rate (gastou até agora, média diária,
+  projeção de fechamento, mediana 12m) e fixas vs variáveis
+- **Sats**: ganhos e gastos em sats por mês (fiat convertido pelo preço da data), compras,
+  vendas e stack velocity
+- **Evolução**: gráfico de linha com eixos e rótulos para 6/12/24/60 meses (`t` troca o
+  período; `[`/`]` ancora o mês final), meses sem dado viram lacunas em vez de interpolar, e
+  resumo de mín/máx/variação/média do período
 
 ## Modelo de dados (SQLite)
 
@@ -190,8 +211,9 @@ Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
 ## Modo privacidade
 
 Tecle **`o`** em qualquer aba: o **patrimônio total** (no Resumo e em Relatórios → "Patrimônio
-hoje") vira `••••••` e aparece um selo `● oculto` no topo. Os demais valores (saldos por conta,
-lançamentos, categorias, evolução) continuam visíveis. Tecle `o` de novo para mostrar.
+hoje") vira `••••••` e aparece um selo `● oculto` no topo. No gráfico de evolução, os valores do
+eixo e da tabela de meses também são ocultados. Os demais valores (saldos por conta, lançamentos,
+categorias) continuam visíveis. Tecle `o` de novo para mostrar.
 
 ## Servidor MCP
 
@@ -282,9 +304,11 @@ satofre --db satofre.db decrypt      # volta para texto claro
   despesas, BTC comprado/vendido/renda/despesas); *Burn rate* e *Fixas vs variáveis*.
 - [x] **R4 — sats e categorias**: página *Sats* (ganhos, gastos, compras, vendas, stack
   velocity); *Categorias* com despesas e receitas; `exclude-category` / `set_excluded_category`.
-- [x] **R5 — gráficos e navegação (parcial)**: Relatórios dividido em 5 páginas navegáveis com
-  PgUp/PgDn; página *Evolução* (sparkline de 24 meses); 7 ferramentas MCP novas de relatórios
-  (28 no total). Falta: Simulated Prices e períodos diário/semanal no gráfico.
+- [x] **R5 — gráficos e navegação**: Relatórios em 5 páginas com breadcrumb clicável
+  (`←`/`→`, `h`/`l`, `PgUp`/`PgDn`), gráfico de linha da *Evolução* com eixos/rótulos e
+  períodos 6/12/24/60 meses; ajuda `?`, rodapé contextual, mouse (abas, páginas, linhas, roda)
+  e busca com contagem/filtros visíveis; 7 ferramentas MCP novas de relatórios (28 no total).
+  Falta: Simulated Prices.
 - [ ] **R6 — opcional**: indicadores macro (Mayer, Rainbow, Fear & Greed, dominância, 200W MA,
   RSI, Pi Cycle, Power Law, drawdown, Puell) e relatórios de empréstimos/alavancagem.
 
