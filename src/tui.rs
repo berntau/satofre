@@ -1956,9 +1956,9 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
     ]));
     let mut det = vec![
         Span::styled("contas ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, t.fiat_cents), Style::default().fg(TEXT)),
+        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(TEXT)),
         Span::styled("   ativos ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, t.assets_cents), Style::default().fg(TEXT)),
+        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(TEXT)),
     ];
     if let Some(p) = app.price {
         det.push(Span::styled("   BTC ", Style::default().fg(DIM)));
@@ -2003,7 +2003,7 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
                 Row::new(vec![
                     Cell::from(Span::styled(a.name.clone(), Style::default().fg(TEXT))),
                     Cell::from(Span::styled(cur, Style::default().fg(DIM))),
-                    cell_r(v_amt(hide, &a.kind, a.balance), bal_style.add_modifier(Modifier::BOLD)),
+                    cell_r(db::fmt_amount(&a.kind, a.balance), bal_style.add_modifier(Modifier::BOLD)),
                 ])
             })
             .collect();
@@ -2037,24 +2037,14 @@ fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
             series.last().map(|r| r.month.as_str()).unwrap_or("")
         )
     };
-    if hide {
-        let p = Paragraph::new(Span::styled(
-            "valores ocultos — tecle o para mostrar",
-            Style::default().fg(MUTED),
-        ))
-        .block(panel_block("evolução · 12 meses (R$)"));
-        f.render_widget(p, cols[1]);
-    } else {
-        let spark = Sparkline::default()
-            .data(&data)
-            .style(Style::default().fg(ACCENT))
-            .block(panel_block(&title));
-        f.render_widget(spark, cols[1]);
-    }
+    let spark = Sparkline::default()
+        .data(&data)
+        .style(Style::default().fg(ACCENT))
+        .block(panel_block(&title));
+    f.render_widget(spark, cols[1]);
 }
 
 fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
-    let hide = app.hide_values;
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2108,7 +2098,7 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
                 Cell::from(Span::styled(t.date.clone(), Style::default().fg(if t.excluded { DIM } else { MUTED }))),
                 Cell::from(Span::styled(trunc(&t.description, 40), desc_style)),
                 Cell::from(Span::styled(t.category.clone(), muted_style)),
-                cell_r(v_amt(hide, &t.kind, t.amount), val_style),
+                cell_r(db::fmt_amount(&t.kind, t.amount), val_style),
                 Cell::from(Span::styled(t.account.clone(), muted_style)),
             ])
         })
@@ -2141,7 +2131,6 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
-    let hide = app.hide_values;
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2174,8 +2163,8 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
         app.fixed_month,
         paid_count,
         active,
-        v_brl(hide, paid_fiat),
-        v_brl(hide, total_fiat)
+        db::fmt_brl(paid_fiat),
+        db::fmt_brl(total_fiat)
     );
 
     if app.fixed.is_empty() {
@@ -2208,7 +2197,7 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
                 Cell::from(Span::styled(trunc(&x.name, 26), name_style)),
                 cell_r(format!("{:02}", x.day), muted),
                 cell_r(
-                    v_amt(hide, &x.account_kind, x.amount),
+                    db::fmt_amount(&x.account_kind, x.amount),
                     if dim { Style::default().fg(DIM) } else { Style::default().fg(TEXT).add_modifier(Modifier::BOLD) },
                 ),
                 Cell::from(Span::styled(x.account_name.clone(), muted)),
@@ -2246,7 +2235,6 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
-    let hide = app.hide_values;
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2268,7 +2256,7 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|(c, v)| format!("{c} {v:.2}"))
         .collect::<Vec<_>>()
         .join(" · ");
-    let title = if hide || tot_txt.is_empty() {
+    let title = if tot_txt.is_empty() {
         "Ativos".to_string()
     } else {
         format!("Ativos · {tot_txt}")
@@ -2293,7 +2281,7 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
                 cell_r(trim_float(a.quantity), muted),
                 cell_r(format!("{} {:.2}", a.currency, a.price), muted),
                 cell_r(
-                    if hide { "••••••".to_string() } else { format!("{} {:.2}", a.currency, a.quantity * a.price) },
+                    format!("{} {:.2}", a.currency, a.quantity * a.price),
                     Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
                 ),
             ])
@@ -2325,7 +2313,6 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
-    let hide = app.hide_values;
     let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
@@ -2347,19 +2334,19 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
         let mut sum_lines: Vec<Line> = vec![Line::from(vec![
             Span::styled("Sats  ", Style::default().fg(MUTED)),
             Span::styled(
-                v_int(hide, qty),
+                fmt_int(qty),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
             Span::raw("     "),
             Span::styled("Custo  ", Style::default().fg(MUTED)),
             Span::styled(
-                v_brl(hide, cost),
+                db::fmt_brl(cost),
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
             Span::raw("     "),
             Span::styled("Média  ", Style::default().fg(MUTED)),
             Span::styled(
-                if hide { "••••••".to_string() } else { format!("{}/BTC", db::fmt_brl(avg_cpb.round() as i64)) },
+                format!("{}/BTC", db::fmt_brl(avg_cpb.round() as i64)),
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
         ])];
@@ -2375,13 +2362,13 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
             sum_lines.push(Line::from(vec![
                 Span::styled("Atual  ", Style::default().fg(MUTED)),
                 Span::styled(
-                    if hide { "••••••".to_string() } else { format!("{}/BTC", db::fmt_brl((pr * 100.0).round() as i64)) },
+                    format!("{}/BTC", db::fmt_brl((pr * 100.0).round() as i64)),
                     Style::default().fg(TEXT),
                 ),
                 Span::raw("     "),
                 Span::styled("Resultado  ", Style::default().fg(MUTED)),
                 Span::styled(
-                    if hide { "••••••".to_string() } else { format!("{pct:+.1}%  (R$ {result:+.2})") },
+                    format!("{pct:+.1}%  (R$ {result:+.2})"),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
                 ),
             ]));
@@ -2475,11 +2462,11 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
                 p.name.clone(),
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             )),
-            cell_r(v_int(hide, qty), Style::default().fg(ACCENT)),
-            cell_r(v_brl(hide, cost), Style::default().fg(TEXT)),
-            cell_r(v_brl(hide, avg_cpb.round() as i64), Style::default().fg(MUTED)),
-            cell_r(if hide { "••••••".to_string() } else { atual }, Style::default().fg(MUTED)),
-            cell_r(if hide { "••••••".to_string() } else { res }, Style::default().fg(color).add_modifier(Modifier::BOLD)),
+            cell_r(fmt_int(qty), Style::default().fg(ACCENT)),
+            cell_r(db::fmt_brl(cost), Style::default().fg(TEXT)),
+            cell_r(db::fmt_brl(avg_cpb.round() as i64), Style::default().fg(MUTED)),
+            cell_r(atual, Style::default().fg(MUTED)),
+            cell_r(res, Style::default().fg(color).add_modifier(Modifier::BOLD)),
         ]));
     }
     let table = Table::new(
@@ -2542,14 +2529,14 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     ]));
     lines.push(Line::from(vec![
         Span::styled("  contas ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, t.fiat_cents), Style::default().fg(TEXT)),
+        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(TEXT)),
         Span::styled(" · BTC ", Style::default().fg(DIM)),
         Span::styled(
-            format!("{} sats ({})", v_int(hide, t.btc_sats), v_brl(hide, btc_brl)),
+            format!("{} sats ({})", fmt_int(t.btc_sats), db::fmt_brl(btc_brl)),
             Style::default().fg(TEXT),
         ),
         Span::styled(" · ativos ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, t.assets_cents), Style::default().fg(TEXT)),
+        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(TEXT)),
         Span::styled(
             format!("   BTC = R$ {:.2}", price),
             Style::default().fg(DIM),
@@ -2560,7 +2547,7 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled("Máxima histórica  ", Style::default().fg(MUTED)),
             Span::styled(
-                v_brl(hide, a.ath_cents),
+                db::fmt_brl(a.ath_cents),
                 Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!(" em {}", a.ath_date), Style::default().fg(DIM)),
@@ -2574,7 +2561,7 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
         lines.push(Line::from(vec![
             Span::styled("Stack máximo      ", Style::default().fg(MUTED)),
             Span::styled(
-                format!("{} sats", v_int(hide, a.max_stack)),
+                format!("{} sats", fmt_int(a.max_stack)),
                 Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!(" em {}", a.max_stack_date), Style::default().fg(DIM)),
@@ -2595,12 +2582,12 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     lines.push(Line::from(vec![
         Span::styled(format!("Mês {}   ", mr.month), Style::default().fg(MUTED)),
         Span::styled("Receitas ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, mr.income_cents), Style::default().fg(GREEN)),
+        Span::styled(db::fmt_brl(mr.income_cents), Style::default().fg(GREEN)),
         Span::styled(" · Despesas ", Style::default().fg(DIM)),
-        Span::styled(v_brl(hide, mr.expense_cents), Style::default().fg(RED)),
+        Span::styled(db::fmt_brl(mr.expense_cents), Style::default().fg(RED)),
         Span::styled(" · Sobra ", Style::default().fg(DIM)),
         Span::styled(
-            v_brl(hide, sobra),
+            db::fmt_brl(sobra),
             Style::default()
                 .fg(if sobra >= 0 { GREEN } else { RED })
                 .add_modifier(Modifier::BOLD),
@@ -2609,12 +2596,12 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     lines.push(Line::from(vec![
         Span::styled("BTC no mês       ", Style::default().fg(MUTED)),
         Span::styled(
-            format!("+{} sats recebidos", v_int(hide, mr.btc_in_sats)),
+            format!("+{} sats recebidos", fmt_int(mr.btc_in_sats)),
             Style::default().fg(GREEN),
         ),
         Span::styled(" · ", Style::default().fg(DIM)),
         Span::styled(
-            format!("-{} sats enviados", v_int(hide, mr.btc_out_sats)),
+            format!("-{} sats enviados", fmt_int(mr.btc_out_sats)),
             Style::default().fg(RED),
         ),
     ]));
@@ -2655,7 +2642,7 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
             .map(|(c, v)| {
                 Row::new(vec![
                     Cell::from(Span::styled(trunc(c, 18), Style::default().fg(TEXT))),
-                    cell_r(v_brl(hide, *v), Style::default().fg(RED)),
+                    cell_r(db::fmt_brl(*v), Style::default().fg(RED)),
                     cell_r(
                         format!("{:.0}%", *v as f64 / total as f64 * 100.0),
                         Style::default().fg(MUTED),
@@ -2681,8 +2668,8 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
         .map(|r| {
             Row::new(vec![
                 Cell::from(Span::styled(r.month.clone(), Style::default().fg(MUTED))),
-                cell_r(v_brl(hide, r.value_cents), Style::default().fg(TEXT)),
-                cell_r(v_int(hide, r.btc_sats), Style::default().fg(ACCENT)),
+                cell_r(db::fmt_brl(r.value_cents), Style::default().fg(TEXT)),
+                cell_r(fmt_int(r.btc_sats), Style::default().fg(ACCENT)),
             ])
         })
         .collect();

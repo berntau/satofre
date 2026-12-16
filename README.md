@@ -184,8 +184,9 @@ Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
 
 ## Modo privacidade
 
-Tecle **`o`** em qualquer aba: todos os saldos e valores monetários viram `••••••` (aparece um
-`● oculto` no topo), mantendo a estrutura das telas. Tecle `o` de novo para mostrar.
+Tecle **`o`** em qualquer aba: o **patrimônio total** (no Resumo e em Relatórios → "Patrimônio
+hoje") vira `••••••` e aparece um selo `● oculto` no topo. Os demais valores (saldos por conta,
+lançamentos, categorias, evolução) continuam visíveis. Tecle `o` de novo para mostrar.
 
 ## Servidor MCP
 
