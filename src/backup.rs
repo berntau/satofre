@@ -35,7 +35,10 @@ const TABLES: &[(&str, &[&str])] = &[
     ),
     ("prices", &["date", "btc_brl"]),
     ("fx", &["currency", "brl"]),
-    ("assets", &["id", "name", "kind", "quantity", "price", "currency"]),
+    (
+        "assets",
+        &["id", "name", "kind", "quantity", "price", "currency", "dividend_per_share"],
+    ),
     (
         "fixed_expenses",
         &["id", "name", "amount_cents", "day", "account_id", "category_id", "enabled"],

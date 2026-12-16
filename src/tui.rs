@@ -167,6 +167,7 @@ struct AssetForm {
     quantity: String,
     price: String,
     currency: String,
+    dividend: String,
     focus: usize,
     error: Option<String>,
 }
@@ -493,6 +494,7 @@ impl<'a> App<'a> {
             quantity: String::new(),
             price: String::new(),
             currency: "USD".into(),
+            dividend: String::new(),
             focus: 0,
             error: None,
         }
@@ -506,6 +508,11 @@ impl<'a> App<'a> {
             quantity: trim_float(a.quantity),
             price: trim_float(a.price),
             currency: a.currency.clone(),
+            dividend: if a.dividend_per_share > 0.0 {
+                trim_float(a.dividend_per_share)
+            } else {
+                String::new()
+            },
             focus: 0,
             error: None,
         }
@@ -1131,11 +1138,11 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             match k.code {
                 KeyCode::Esc => keep = false,
                 KeyCode::Tab | KeyCode::Down => {
-                    f.focus = (f.focus + 1) % 5;
+                    f.focus = (f.focus + 1) % 6;
                     f.error = None;
                 }
                 KeyCode::BackTab | KeyCode::Up => {
-                    f.focus = (f.focus + 4) % 5;
+                    f.focus = (f.focus + 5) % 6;
                     f.error = None;
                 }
                 KeyCode::Enter => match save_asset_form(app, &mut f) {
@@ -1168,6 +1175,9 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     4 => {
                         f.currency.pop();
                     }
+                    5 => {
+                        f.dividend.pop();
+                    }
                     _ => {}
                 },
                 KeyCode::Char(c) => {
@@ -1178,6 +1188,7 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                                 2 => f.quantity.clear(),
                                 3 => f.price.clear(),
                                 4 => f.currency.clear(),
+                                5 => f.dividend.clear(),
                                 _ => {}
                             }
                         }
@@ -1187,6 +1198,7 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                             2 => f.quantity.push(c),
                             3 => f.price.push(c),
                             4 => f.currency.push(c),
+                            5 => f.dividend.push(c),
                             _ => {}
                         }
                     }
@@ -1629,11 +1641,23 @@ fn save_asset_form(app: &mut App, f: &mut AssetForm) -> Result<String> {
     if currency.len() != 3 || !currency.chars().all(|c| c.is_ascii_alphabetic()) {
         anyhow::bail!("moeda inválida (3 letras, ex.: USD)");
     }
+    let dividend: f64 = if f.dividend.trim().is_empty() {
+        0.0
+    } else {
+        f.dividend
+            .trim()
+            .replace(',', ".")
+            .parse()
+            .map_err(|_| anyhow::anyhow!("dividendo inválido (ex.: 0.0502)"))?
+    };
+    if dividend < 0.0 || !dividend.is_finite() {
+        anyhow::bail!("dividendo inválido");
+    }
     let kind = ASSET_KINDS[f.kind_idx.min(ASSET_KINDS.len() - 1)];
     if let Some(id) = f.editing_id {
-        db::update_asset(app.conn, id, &name, kind, quantity, price, &currency)?;
+        db::update_asset(app.conn, id, &name, kind, quantity, price, &currency, dividend)?;
     } else {
-        db::insert_asset(app.conn, &name, kind, quantity, price, &currency)?;
+        db::insert_asset(app.conn, &name, kind, quantity, price, &currency, dividend)?;
     }
     app.reload()?;
     Ok(format!("ativo salvo: {name}"))
@@ -2306,10 +2330,48 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
     ]))
     .block(panel_block(&title))
     .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
+    let (div_brl, div_sats) = report::daily_dividend(app.conn);
+    let chunks = if div_brl > 0.0 {
+        Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).split(area)
+    } else {
+        Layout::vertical([Constraint::Min(3), Constraint::Length(0)]).split(area)
+    };
     let sel = if app.assets.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
     *st.offset_mut() = app.offset;
-    f.render_stateful_widget(table, area, &mut st);
+    f.render_stateful_widget(table, chunks[0], &mut st);
+    if div_brl > 0.0 {
+        let mut spans = vec![
+            Span::styled("Dividendos estimados  ", Style::default().fg(MUTED)),
+            Span::styled(
+                format!("{} / dia", v_brl(false, (div_brl * 100.0).round() as i64)),
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            ),
+        ];
+        if let Some(sats) = div_sats {
+            let daily = sats.round() as i64;
+            spans.push(Span::styled("  ≈  ", Style::default().fg(DIM)));
+            spans.push(Span::styled(
+                format!("{} sats / dia", fmt_int(daily)),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::styled(
+                format!(
+                    "   (≈ {} sats/mês · {} /mês)",
+                    fmt_int(daily * 30),
+                    v_brl(false, (div_brl * 100.0 * 30.0).round() as i64)
+                ),
+                Style::default().fg(MUTED),
+            ));
+        } else {
+            spans.push(Span::styled(
+                "   (defina o preço do BTC para ver em sats)",
+                Style::default().fg(DIM),
+            ));
+        }
+        let p = Paragraph::new(Line::from(spans)).block(panel_block("renda estimada"));
+        f.render_widget(p, chunks[1]);
+    }
 }
 
 fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
@@ -2835,7 +2897,7 @@ fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
 }
 
 fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
-    let area = centered_rect(f.area(), 64, 11);
+    let area = centered_rect(f.area(), 64, 12);
     f.render_widget(Clear, area);
     let title = if fm.editing_id.is_some() {
         "Editar ativo"
@@ -2845,7 +2907,14 @@ fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
     let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
-    let labels = ["Nome", "Tipo", "Quantidade", "Preço", "Moeda"];
+    let labels = [
+        "Nome",
+        "Tipo",
+        "Quantidade",
+        "Preço",
+        "Moeda",
+        "Div./ação/dia",
+    ];
     let mut lines: Vec<Line> = Vec::new();
     for (i, lab) in labels.iter().enumerate() {
         let is_f = fm.focus == i;
@@ -2858,7 +2927,12 @@ fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
             ),
             2 => input_span(&fm.quantity, is_f, true),
             3 => input_span(&fm.price, is_f, true),
-            _ => input_span(&fm.currency, is_f, true),
+            4 => input_span(&fm.currency, is_f, true),
+            _ => input_span(
+                if fm.dividend.is_empty() { "0" } else { &fm.dividend },
+                is_f,
+                true,
+            ),
         };
         lines.push(Line::from(vec![label_span(lab, is_f), value]));
     }

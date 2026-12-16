@@ -134,8 +134,11 @@ terminam desmarcando **Ativa** na edição (o histórico continua).
 
 ### Ativos e Preço Médio
 
-**Ativos** (aba 4): cadastre ações, ETFs, cripto etc. com quantidade, preço e moeda; `p` atualiza
-o preço rapidamente. O título soma o valor por moeda.
+**Ativos** (aba 4): cadastre ações, ETFs, cripto etc. com quantidade, preço, moeda e, opcionalmente,
+o **dividendo por ação por dia** na moeda do ativo (ex.: SATA = `0.0502` USD/dia). `p` atualiza o
+preço rapidamente; o título soma o valor por moeda e o rodapé mostra a **renda estimada**:
+`Dividendos estimados R$ 0,97/dia ≈ 372 sats/dia (≈ 11.160 sats/mês)` — calculada com o câmbio
+(`fx`) e o último preço do BTC.
 
 **Preço Médio** (aba 5): crie um perfil (ex.: `Bitcoin`) e cadastre as linhas — Compra, Venda ou
 Posição inicial — com data, quantidade em sats e valor em R$. O perfil calcula sozinho (regra da
@@ -213,11 +216,12 @@ No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 }
 ```
 
-**20 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
+**21 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
 conta, categoria, busca), `add_transaction`, `add_transfer`, `delete_transaction`, `set_price`,
 `set_fx`, `get_net_worth`, `get_month_summary`, `get_ath`, `get_fixed_expenses`,
-`add_fixed_expense`, `pay_fixed_expense`, `get_assets`, `add_asset`, `update_asset`,
-`get_profiles`, `add_profile`, `add_profile_line`.
+`add_fixed_expense`, `pay_fixed_expense`, `get_assets` (inclui dividendo estimado por dia),
+`add_asset`, `update_asset`, `set_asset_dividend`, `get_profiles`, `add_profile`,
+`add_profile_line`.
 
 - Escuta apenas em `localhost`; se o banco estiver criptografado, pede a senha ao subir.
 - `add_transaction`: `amount` negativo = despesa; na moeda da conta (reais para fiat, BTC para bitcoin).

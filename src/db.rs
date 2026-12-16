@@ -182,6 +182,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "transactions", "pair_id", "pair_id INTEGER")?;
     add_column_if_missing(conn, "transactions", "fixed_expense_id", "fixed_expense_id INTEGER")?;
     add_column_if_missing(conn, "transactions", "fixed_ref", "fixed_ref TEXT")?;
+    add_column_if_missing(conn, "assets", "dividend_per_share", "dividend_per_share REAL")?;
     Ok(())
 }
 
@@ -433,10 +434,13 @@ pub struct AssetRow {
     pub quantity: f64,
     pub price: f64,
     pub currency: String,
+    pub dividend_per_share: f64,
 }
 
 pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
-    let mut stmt = conn.prepare("SELECT id, name, kind, quantity, price, currency FROM assets ORDER BY name")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, name, kind, quantity, price, currency, dividend_per_share FROM assets ORDER BY name",
+    )?;
     let rows = stmt.query_map([], |r| {
         Ok(AssetRow {
             id: r.get(0)?,
@@ -445,6 +449,7 @@ pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
             quantity: r.get(3)?,
             price: r.get(4)?,
             currency: r.get(5)?,
+            dividend_per_share: r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -457,10 +462,11 @@ pub fn insert_asset(
     quantity: f64,
     price: f64,
     currency: &str,
+    dividend_per_share: f64,
 ) -> Result<i64> {
     conn.execute(
-        "INSERT INTO assets(name, kind, quantity, price, currency) VALUES (?1,?2,?3,?4,?5)",
-        params![name, kind, quantity, price, currency],
+        "INSERT INTO assets(name, kind, quantity, price, currency, dividend_per_share) VALUES (?1,?2,?3,?4,?5,?6)",
+        params![name, kind, quantity, price, currency, dividend_per_share],
     )?;
     Ok(conn.last_insert_rowid())
 }
@@ -473,10 +479,11 @@ pub fn update_asset(
     quantity: f64,
     price: f64,
     currency: &str,
+    dividend_per_share: f64,
 ) -> Result<()> {
     conn.execute(
-        "UPDATE assets SET name=?1, kind=?2, quantity=?3, price=?4, currency=?5 WHERE id=?6",
-        params![name, kind, quantity, price, currency, id],
+        "UPDATE assets SET name=?1, kind=?2, quantity=?3, price=?4, currency=?5, dividend_per_share=?6 WHERE id=?7",
+        params![name, kind, quantity, price, currency, dividend_per_share, id],
     )?;
     Ok(())
 }

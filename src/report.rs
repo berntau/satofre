@@ -36,6 +36,27 @@ pub fn assets_value_brl(conn: &Connection) -> (i64, Vec<String>) {
     ((total * 100.0).round() as i64, missing)
 }
 
+/// Estimativa de dividendos por dia: (BRL por dia, sats por dia).
+pub fn daily_dividend(conn: &Connection) -> (f64, Option<f64>) {
+    let assets = db::assets(conn).unwrap_or_default();
+    let mut brl = 0.0f64;
+    for a in &assets {
+        if a.dividend_per_share <= 0.0 {
+            continue;
+        }
+        let rate = if a.currency.eq_ignore_ascii_case("BRL") {
+            1.0
+        } else {
+            fx_rate(conn, &a.currency).unwrap_or(0.0)
+        };
+        brl += a.quantity * a.dividend_per_share * rate;
+    }
+    let sats = latest_price(conn)
+        .filter(|p| *p > 0.0)
+        .map(|p| brl / p * 1e8);
+    (brl, sats)
+}
+
 pub struct Totals {
     pub fiat_cents: i64,
     pub btc_sats: i64,

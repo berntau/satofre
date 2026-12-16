@@ -294,8 +294,20 @@ fn tools_list() -> Value {
         },
         {
             "name": "get_assets",
-            "description": "Lista os ativos (ações, cripto, ETF...) com quantidade, preço e valor.",
+            "description": "Lista os ativos (ações, cripto, ETF...) com quantidade, preço, valor e dividendo diário estimado (por ação e total em sats).",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "set_asset_dividend",
+            "description": "Define o dividendo por ação POR DIA de um ativo, na moeda do ativo (ex.: SATA = 0.0502 USD/dia). Use 0 para zerar. O app estima o total diário em R$ e sats.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "dividend_per_share": { "type": "number" }
+                },
+                "required": ["name", "dividend_per_share"]
+            }
         },
         {
             "name": "add_asset",
@@ -307,7 +319,8 @@ fn tools_list() -> Value {
                     "kind": { "type": "string", "description": "Ação|ETF|Cripto|Commodity|Outro" },
                     "quantity": { "type": "number" },
                     "price": { "type": "number" },
-                    "currency": { "type": "string", "description": "ex.: USD ou BRL" }
+                    "currency": { "type": "string", "description": "ex.: USD ou BRL" },
+                    "dividend_per_share": { "type": "number", "description": "opcional: dividendo por ação por dia na moeda do ativo" }
                 },
                 "required": ["name", "kind", "quantity", "price", "currency"]
             }
@@ -320,7 +333,8 @@ fn tools_list() -> Value {
                 "properties": {
                     "name": { "type": "string" },
                     "quantity": { "type": "number" },
-                    "price": { "type": "number" }
+                    "price": { "type": "number" },
+                    "dividend_per_share": { "type": "number" }
                 },
                 "required": ["name"]
             }
@@ -776,9 +790,21 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 "formatted": db::fmt_amount(&fixed.account_kind, -amount_units), "month": month}).to_string())
         }
         "get_assets" => {
+            let price_brl = report::latest_price(conn).unwrap_or(0.0);
             let arr: Vec<Value> = db::assets(conn)?
                 .iter()
                 .map(|a| {
+                    let rate = if a.currency.eq_ignore_ascii_case("BRL") {
+                        1.0
+                    } else {
+                        report::fx_rate(conn, &a.currency).unwrap_or(0.0)
+                    };
+                    let daily_brl = a.quantity * a.dividend_per_share * rate;
+                    let daily_sats = if price_brl > 0.0 {
+                        Some(daily_brl / price_brl * 1e8)
+                    } else {
+                        None
+                    };
                     json!({
                         "name": a.name,
                         "kind": a.kind,
@@ -786,10 +812,30 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                         "price": a.price,
                         "currency": a.currency,
                         "value": a.quantity * a.price,
+                        "dividend_per_share": a.dividend_per_share,
+                        "daily_dividend_brl": daily_brl,
+                        "daily_dividend_sats": daily_sats,
+                        "monthly_dividend_sats": daily_sats.map(|s| s * 30.0),
                     })
                 })
                 .collect();
             Ok(Value::Array(arr).to_string())
+        }
+        "set_asset_dividend" => {
+            let name = req_str(args, "name")?;
+            let div = req_f64(args, "dividend_per_share")?;
+            if div < 0.0 || !div.is_finite() {
+                anyhow::bail!("dividend_per_share inválido");
+            }
+            let assets = db::assets(conn)?;
+            let a = assets
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(&name))
+                .ok_or_else(|| anyhow!("ativo não encontrado: {name}"))?;
+            db::update_asset(conn, a.id, &a.name, &a.kind, a.quantity, a.price, &a.currency, div)?;
+            let (brl, sats) = report::daily_dividend(conn);
+            Ok(json!({"name": a.name, "dividend_per_share": div, "currency": a.currency,
+                "total_daily_brl": brl, "total_daily_sats": sats}).to_string())
         }
         "add_asset" => {
             let name = req_str(args, "name")?;
@@ -797,7 +843,8 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
             let quantity = req_f64(args, "quantity")?;
             let price = req_f64(args, "price")?;
             let currency = req_str(args, "currency")?.to_uppercase();
-            let id = db::insert_asset(conn, &name, &kind, quantity, price, &currency)?;
+            let dividend = arg_f64(args, "dividend_per_share").unwrap_or(0.0);
+            let id = db::insert_asset(conn, &name, &kind, quantity, price, &currency, dividend)?;
             Ok(json!({"id": id, "name": name}).to_string())
         }
         "update_asset" => {
@@ -809,7 +856,8 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 .ok_or_else(|| anyhow!("ativo não encontrado: {name}"))?;
             let quantity = arg_f64(args, "quantity").unwrap_or(a.quantity);
             let price = arg_f64(args, "price").unwrap_or(a.price);
-            db::update_asset(conn, a.id, &a.name, &a.kind, quantity, price, &a.currency)?;
+            let dividend = arg_f64(args, "dividend_per_share").unwrap_or(a.dividend_per_share);
+            db::update_asset(conn, a.id, &a.name, &a.kind, quantity, price, &a.currency, dividend)?;
             Ok(json!({"name": a.name, "quantity": quantity, "price": price}).to_string())
         }
         "get_profiles" => {
