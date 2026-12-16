@@ -13,6 +13,9 @@ struct Cli {
     /// Caminho do banco SQLite (padrão: satofre.db ao lado do executável)
     #[arg(long, global = true)]
     db: Option<String>,
+    /// Senha do banco criptografado (ou variável de ambiente SATOFRE_PASSWORD)
+    #[arg(long, global = true)]
+    db_password: Option<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -65,6 +68,20 @@ enum Cmd {
         #[arg(long)]
         force: bool,
     },
+    /// Criptografa o banco em uso (SQLCipher) — pede a senha nova
+    Encrypt {
+        /// Nova senha (se omitida, pergunta no terminal)
+        #[arg(long)]
+        new_password: Option<String>,
+    },
+    /// Remove a senha do banco (volta para texto claro)
+    Decrypt,
+    /// Troca a senha do banco criptografado
+    Rekey {
+        /// Nova senha (se omitida, pergunta no terminal)
+        #[arg(long)]
+        new_password: Option<String>,
+    },
     /// Abre a TUI
     Tui,
 }
@@ -85,6 +102,41 @@ fn default_db_path() -> std::path::PathBuf {
     std::path::PathBuf::from("satofre.db")
 }
 
+fn db_password(cli: &Cli) -> Result<Option<String>> {
+    if let Some(p) = &cli.db_password {
+        return Ok(Some(p.clone()));
+    }
+    if let Ok(p) = std::env::var("SATOFRE_PASSWORD") {
+        if !p.is_empty() {
+            return Ok(Some(p));
+        }
+    }
+    Ok(None)
+}
+
+fn ask_secret(label: &str) -> Result<String> {
+    rpassword::prompt_password(label).map_err(|e| {
+        anyhow::anyhow!("não consegui ler a senha do terminal ({e}) — use --db-password ou SATOFRE_PASSWORD")
+    })
+}
+
+fn prompt_new_password(flag: &Option<String>) -> Result<String> {
+    let pw = match flag {
+        Some(p) => p.clone(),
+        None => ask_secret("Nova senha do banco: ")?,
+    };
+    if pw.is_empty() {
+        anyhow::bail!("senha vazia não é permitida");
+    }
+    if flag.is_none() {
+        let p2 = ask_secret("Repita a nova senha: ")?;
+        if pw != p2 {
+            anyhow::bail!("as senhas não conferem");
+        }
+    }
+    Ok(pw)
+}
+
 fn main() -> Result<()> {
     reset_sigpipe();
     let cli = Cli::parse();
@@ -92,8 +144,44 @@ fn main() -> Result<()> {
         .db
         .clone()
         .unwrap_or_else(|| default_db_path().to_string_lossy().to_string());
-    let mut conn = db::open(&db_path)?;
+
+    // comandos que operam no arquivo diretamente
+    match &cli.cmd {
+        Some(Cmd::Encrypt { new_password }) => {
+            let pw = prompt_new_password(new_password)?;
+            db::encrypt_file(&db_path, &pw)?;
+            return Ok(());
+        }
+        Some(Cmd::Decrypt) => {
+            let pw = match db_password(&cli)? {
+                Some(p) => p,
+                None => ask_secret("Senha do banco: ")?,
+            };
+            db::decrypt_file(&db_path, &pw)?;
+            return Ok(());
+        }
+        _ => {}
+    }
+
+    let password = if db::is_encrypted_file(&db_path) {
+        Some(match db_password(&cli)? {
+            Some(p) => p,
+            None => ask_secret("Senha do banco: ")?,
+        })
+    } else {
+        None
+    };
+    let mut conn = db::open(&db_path, password.as_deref())?;
     match cli.cmd.unwrap_or(Cmd::Tui) {
+        Cmd::Encrypt { .. } | Cmd::Decrypt => unreachable!(),
+        Cmd::Rekey { new_password } => {
+            if password.is_none() {
+                anyhow::bail!("o banco não está criptografado — use encrypt primeiro");
+            }
+            let new = prompt_new_password(&new_password)?;
+            db::rekey(&conn, &new)?;
+            println!("senha do banco alterada");
+        }
         Cmd::Account { name, kind, currency } => {
             let kind = kind.to_lowercase();
             let cur = if kind == "btc" { "BTC".to_string() } else { currency.to_uppercase() };
@@ -155,13 +243,13 @@ fn main() -> Result<()> {
         Cmd::Backup { file, password } => {
             let (pw, confirm) = match password {
                 Some(p) => (p, false),
-                None => (rpassword::prompt_password("Senha do backup: ")?, true),
+                None => (ask_secret("Senha do backup: ")?, true),
             };
             if pw.is_empty() {
                 anyhow::bail!("senha vazia não é permitida");
             }
             if confirm {
-                let pw2 = rpassword::prompt_password("Repita a senha: ")?;
+                let pw2 = ask_secret("Repita a senha: ")?;
                 if pw != pw2 {
                     anyhow::bail!("as senhas não conferem");
                 }
@@ -177,7 +265,7 @@ fn main() -> Result<()> {
             }
             let pw = match password {
                 Some(p) => p,
-                None => rpassword::prompt_password("Senha do backup: ")?,
+                None => ask_secret("Senha do backup: ")?,
             };
             let summary = backup::restore(&conn, &file, &pw)?;
             println!("backup restaurado em '{db_path}': {summary}");

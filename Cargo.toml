@@ -1,6 +1,6 @@
 [package]
 name = "satofre"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2024"
 
 [dependencies]
@@ -13,7 +13,7 @@ csv = "1"
 getrandom = "0.2"
 ratatui = "0.29"
 rpassword = "7"
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.32", features = ["bundled-sqlcipher-vendored-openssl"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 crossterm = "0.28"

@@ -83,6 +83,9 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `export <arquivo.csv>` | exporta as transações em CSV |
 | `backup <arquivo.satofre>` | backup **criptografado** de tudo (contas, transações, perfis, ativos, preços) |
 | `restore <arquivo.satofre>` | restaura um backup (use `--db novo.db` ou `--force`) |
+| `encrypt` | criptografa o banco em uso com SQLCipher (pede a senha nova) |
+| `rekey` | troca a senha do banco criptografado |
+| `decrypt` | remove a senha (volta para texto claro) |
 | `tui` | abre a interface no terminal |
 
 Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável). Rodar `satofre` sem comando nenhum abre a TUI.
@@ -176,6 +179,24 @@ Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
 - O `satofre.db` local continua em texto claro; use o backup `.satofre` para transportar
   com segurança entre máquinas (criptografia em repouso do banco local está no roadmap).
 
+## Banco criptografado com senha (SQLCipher)
+
+O `satofre.db` pode ficar cifrado em repouso com **SQLCipher** (AES-256-CBC + HMAC-SHA512,
+PBKDF2-HMAC-SHA512 256.000 iterações):
+
+```bash
+satofre --db satofre.db encrypt      # pede a senha nova 2x; guarda o original em .pre-encrypt.bak
+satofre --db satofre.db              # a partir daí pergunta a senha ao abrir (TUI ou CLI)
+satofre --db satofre.db rekey        # troca a senha
+satofre --db satofre.db decrypt      # volta para texto claro
+```
+
+- Em scripts/automação: `--db-password <senha>` ou variável `SATOFRE_PASSWORD` (evite deixar
+  a senha no histórico do shell).
+- Apague o `.pre-encrypt.bak` (cópia em texto claro) depois de confirmar que a senha funciona.
+- Senha perdida = banco ilegível (não há recuperação).
+- O backup `.satofre` continua funcionando normalmente sobre um banco criptografado.
+
 ## Privacidade
 
 - 100% local e offline; sem rede, sem telemetria.
@@ -189,7 +210,8 @@ Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
 - [x] Fase 3 — Ativos e Preço Médio (perfis com compras/vendas em sats e resultado)
 - [x] Fase 4 — Relatórios (patrimônio, máxima histórica, stack máximo, mês, categorias, evolução)
 - [x] Backup criptografado (`.satofre`, Argon2id + XChaCha20-Poly1305) com export/restore
-- [ ] Fase 5 — criptografia do banco local, cotação opcional do BTC
+- [x] Banco local criptografado com SQLCipher (`encrypt` / `rekey` / `decrypt`)
+- [ ] Cotação automática do BTC (opcional, desligável)
 
 ## Estrutura
 

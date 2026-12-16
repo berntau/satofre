@@ -2,11 +2,99 @@ use anyhow::{anyhow, Result};
 use rusqlite::{params, Connection};
 use std::collections::HashMap;
 
-pub fn open(path: &str) -> Result<Connection> {
+pub fn open(path: &str, password: Option<&str>) -> Result<Connection> {
     let conn = Connection::open(path)?;
+    if is_encrypted_file(path) {
+        let pw = password.ok_or_else(|| anyhow!("banco criptografado — senha necessária"))?;
+        conn.execute_batch(&format!("PRAGMA key = '{}';", esc_sql(pw)))?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+            .map_err(|_| anyhow!("senha incorreta"))?;
+    }
     conn.execute_batch("PRAGMA foreign_keys=ON;")?;
     init_schema(&conn)?;
     Ok(conn)
+}
+
+fn esc_sql(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
+/// Detecta se o arquivo existe e não começa com o cabeçalho padrão do SQLite (portanto é SQLCipher).
+pub fn is_encrypted_file(path: &str) -> bool {
+    use std::io::Read;
+    let Ok(mut f) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut hdr = [0u8; 16];
+    match f.read(&mut hdr) {
+        Ok(n) if n >= 16 => hdr != *b"SQLite format 3\0",
+        _ => false,
+    }
+}
+
+/// Cria uma cópia criptografada (SQLCipher) do banco em texto claro e substitui o arquivo.
+pub fn encrypt_file(path: &str, password: &str) -> Result<()> {
+    if is_encrypted_file(path) {
+        anyhow::bail!("o banco já está criptografado");
+    }
+    let tmp = format!("{path}.enc.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(&format!(
+            "ATTACH DATABASE '{}' AS enc KEY '{}';
+             SELECT sqlcipher_export('enc');
+             DETACH DATABASE enc;",
+            esc_sql(&tmp),
+            esc_sql(password)
+        ))?;
+    }
+    {
+        let c2 = Connection::open(&tmp)?;
+        c2.execute_batch(&format!("PRAGMA key = '{}';", esc_sql(password)))?;
+        c2.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))?;
+    }
+    let bak = format!("{path}.pre-encrypt.bak");
+    std::fs::rename(path, &bak)?;
+    std::fs::rename(&tmp, path)?;
+    println!("banco criptografado (SQLCipher). Cópia em texto claro guardada em {bak} — apague quando confirmar.");
+    Ok(())
+}
+
+/// Converte um banco criptografado de volta para texto claro.
+pub fn decrypt_file(path: &str, password: &str) -> Result<()> {
+    if !is_encrypted_file(path) {
+        anyhow::bail!("o banco não está criptografado");
+    }
+    let tmp = format!("{path}.dec.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    {
+        let conn = Connection::open(path)?;
+        conn.execute_batch(&format!("PRAGMA key = '{}';", esc_sql(password)))?;
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))
+            .map_err(|_| anyhow!("senha incorreta"))?;
+        conn.execute_batch(&format!(
+            "ATTACH DATABASE '{}' AS plain KEY '';
+             SELECT sqlcipher_export('plain');
+             DETACH DATABASE plain;",
+            esc_sql(&tmp)
+        ))?;
+    }
+    {
+        let c2 = Connection::open(&tmp)?;
+        c2.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get::<_, i64>(0))?;
+    }
+    let bak = format!("{path}.enc.bak");
+    std::fs::rename(path, &bak)?;
+    std::fs::rename(&tmp, path)?;
+    println!("banco descriptografado. Cópia criptografada antiga em {bak}.");
+    Ok(())
+}
+
+/// Troca a senha do banco aberto (PRAGMA rekey).
+pub fn rekey(conn: &Connection, new_password: &str) -> Result<()> {
+    conn.execute_batch(&format!("PRAGMA rekey = '{}';", esc_sql(new_password)))?;
+    Ok(())
 }
 
 fn add_column_if_missing(conn: &Connection, table: &str, col: &str, ddl: &str) -> Result<()> {
