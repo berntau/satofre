@@ -153,6 +153,17 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
       price REAL NOT NULL,
       currency TEXT NOT NULL DEFAULT 'USD'
     );
+    CREATE TABLE IF NOT EXISTS wealth_snapshots(
+      date TEXT PRIMARY KEY,
+      fiat_cents INTEGER NOT NULL,
+      btc_sats INTEGER NOT NULL,
+      assets_cents INTEGER NOT NULL,
+      btc_brl REAL,
+      total_cents INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS excluded_categories(
+      name TEXT PRIMARY KEY
+    );
     CREATE TABLE IF NOT EXISTS fixed_expenses(
       id INTEGER PRIMARY KEY,
       name TEXT NOT NULL,
@@ -685,4 +696,71 @@ pub fn fixed_paid_map(conn: &Connection, month: &str) -> Result<HashMap<i64, i64
         map.insert(fid, tid);
     }
     Ok(map)
+}
+
+
+// ---------------- snapshots e filtros de relatório ----------------
+
+#[derive(Debug, Clone)]
+pub struct SnapshotRow {
+    pub date: String,
+    pub fiat_cents: i64,
+    pub btc_sats: i64,
+    pub assets_cents: i64,
+    pub btc_brl: Option<f64>,
+    pub total_cents: i64,
+}
+
+pub fn upsert_snapshot(conn: &Connection, s: &SnapshotRow) -> Result<()> {
+    conn.execute(
+        "INSERT INTO wealth_snapshots(date, fiat_cents, btc_sats, assets_cents, btc_brl, total_cents)
+         VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(date) DO UPDATE SET fiat_cents=excluded.fiat_cents, btc_sats=excluded.btc_sats,
+           assets_cents=excluded.assets_cents, btc_brl=excluded.btc_brl, total_cents=excluded.total_cents",
+        params![s.date, s.fiat_cents, s.btc_sats, s.assets_cents, s.btc_brl, s.total_cents],
+    )?;
+    Ok(())
+}
+
+pub fn snapshots(conn: &Connection) -> Result<Vec<SnapshotRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT date, fiat_cents, btc_sats, assets_cents, btc_brl, total_cents
+         FROM wealth_snapshots ORDER BY date",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(SnapshotRow {
+            date: r.get(0)?,
+            fiat_cents: r.get(1)?,
+            btc_sats: r.get(2)?,
+            assets_cents: r.get(3)?,
+            btc_brl: r.get(4)?,
+            total_cents: r.get(5)?,
+        })
+    })?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+pub fn excluded_categories(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM excluded_categories ORDER BY name")?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+    Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+}
+
+/// Alterna uma categoria na lista de excluídas dos analytics. Devolve true se adicionou.
+pub fn toggle_excluded_category(conn: &Connection, name: &str) -> Result<bool> {
+    let exists: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM excluded_categories WHERE name = ?1 COLLATE NOCASE",
+        [name],
+        |r| r.get(0),
+    )?;
+    if exists > 0 {
+        conn.execute(
+            "DELETE FROM excluded_categories WHERE name = ?1 COLLATE NOCASE",
+            [name],
+        )?;
+        Ok(false)
+    } else {
+        conn.execute("INSERT INTO excluded_categories(name) VALUES (?1)", [name])?;
+        Ok(true)
+    }
 }

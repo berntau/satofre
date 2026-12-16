@@ -78,6 +78,8 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `add <data> <descrição> <valor> <conta> <categoria>` | lança uma transação (valor negativo = despesa) |
 | `balance` | saldo por conta + patrimônio em R$ e em sats |
 | `price <data> <btc_brl>` | cadastra/atualiza o preço do BTC em BRL numa data |
+| `price-import <arquivo.csv>` | importa preços de BTC em lote (`date,btc_brl` por linha) |
+| `exclude-category <nome>` | alterna uma categoria na lista de excluídas dos relatórios analíticos |
 | `fx <moeda> <brl>` | câmbio para converter ativos em moeda estrangeira (ex.: `satofre fx USD 5.70`) |
 | `import <arquivo.csv>` | importa CSV (formato Valt ou satofre) |
 | `export <arquivo.csv>` | exporta as transações em CSV |
@@ -219,12 +221,13 @@ No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 }
 ```
 
-**21 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
+**28 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
 conta, categoria, busca), `add_transaction`, `add_transfer`, `delete_transaction`, `set_price`,
-`set_fx`, `get_net_worth`, `get_month_summary`, `get_ath`, `get_fixed_expenses`,
-`add_fixed_expense`, `pay_fixed_expense`, `get_assets` (inclui dividendo estimado por dia),
-`add_asset`, `update_asset`, `set_asset_dividend`, `get_profiles`, `add_profile`,
-`add_profile_line`.
+`set_fx`, `get_net_worth`, `get_month_summary`, `get_ath`, `get_monthly_totals`,
+`get_wealth_series`, `get_burn_rate`, `get_fixed_vs_variable`, `get_statistics`,
+`get_sats_metrics`, `set_excluded_category`, `get_fixed_expenses`, `add_fixed_expense`,
+`pay_fixed_expense`, `get_assets` (inclui dividendo estimado por dia), `add_asset`,
+`update_asset`, `set_asset_dividend`, `get_profiles`, `add_profile`, `add_profile_line`.
 
 - Escuta apenas em `localhost`; se o banco estiver criptografado, pede a senha ao subir.
 - `add_transaction`: `amount` negativo = despesa; na moeda da conta (reais para fiat, BTC para bitcoin).
@@ -270,21 +273,18 @@ satofre --db satofre.db decrypt      # volta para texto claro
 - [x] **R0 — base** (feito): patrimônio hoje, máxima histórica, stack máximo, resumo do mês
   (receitas/despesas/sobra, fluxo BTC, resultado total, stack no mês), despesas por categoria,
   evolução mensal e modo privacidade (`o`).
-- [ ] **R1 — fundamentos**: gravar *snapshots* diários de patrimônio (fiat, sats, ativos, preço BTC)
-  e permitir cadastrar/importar preços de BTC em lote → evolução confiável sem meses `—`.
-- [ ] **R2 — resumo, ATH e stack completos**: net worth em R$/sats/USD + ativos; ATH com maior
-  drawdown (data/%), dias submerso e preço do BTC para voltar ao ATH; stack com % do supply e
-  "ranking global"; estatísticas (mediana de despesas 12m e YoY, mediana em sats, cobertura do
-  patrimônio em meses).
-- [ ] **R3 — fluxo do mês**: Monthly Totals (patrimônio, ativos, % vs mês anterior, % vs ano
-  anterior, receitas/despesas fiat, BTC comprado/vendido/renda/despesas, totais); Burn rate
-  (gasto até agora, média diária, projeção do mês, mediana 12m); Fixas vs variáveis.
-- [ ] **R4 — sats e categorias**: Sats earned & spent por mês (fiat convertido pelo preço da
-  data); Stack velocity (ganhos − gastos + compras − vendas); By categories com receitas e
-  despesas; filtro de categorias excluídas dos analytics.
-- [ ] **R5 — gráficos e navegação**: Wealth Overview com período diário/semanal/mensal/anual e
-  séries Total/Fiat/BTC; dashboard em painéis roláveis; Simulated Prices; ferramentas MCP para
-  todos os relatórios.
+- [x] **R1 — fundamentos**: *snapshots* diários de patrimônio (`wealth_snapshots`, com backfill
+  para datas que têm preço) e `price-import` para preços em lote.
+- [x] **R2 — resumo, ATH e stack completos**: patrimônio em R$/sats/USD + ativos; ATH com maior
+  drawdown, dias submerso e preço do BTC para voltar ao ATH; stack com % do supply e ranking;
+  estatísticas (mediana de despesas 12m + YoY, mediana em sats, cobertura em meses).
+- [x] **R3 — fluxo do mês**: página *Mensal* (patrimônio, % vs mês/ano anterior, receitas,
+  despesas, BTC comprado/vendido/renda/despesas); *Burn rate* e *Fixas vs variáveis*.
+- [x] **R4 — sats e categorias**: página *Sats* (ganhos, gastos, compras, vendas, stack
+  velocity); *Categorias* com despesas e receitas; `exclude-category` / `set_excluded_category`.
+- [x] **R5 — gráficos e navegação (parcial)**: Relatórios dividido em 5 páginas navegáveis com
+  PgUp/PgDn; página *Evolução* (sparkline de 24 meses); 7 ferramentas MCP novas de relatórios
+  (28 no total). Falta: Simulated Prices e períodos diário/semanal no gráfico.
 - [ ] **R6 — opcional**: indicadores macro (Mayer, Rainbow, Fear & Greed, dominância, 200W MA,
   RSI, Pi Cycle, Power Law, drawdown, Puell) e relatórios de empréstimos/alavancagem.
 

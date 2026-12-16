@@ -43,6 +43,11 @@ const TABLES: &[(&str, &[&str])] = &[
         "fixed_expenses",
         &["id", "name", "amount_cents", "day", "account_id", "category_id", "enabled"],
     ),
+    (
+        "wealth_snapshots",
+        &["date", "fiat_cents", "btc_sats", "assets_cents", "btc_brl", "total_cents"],
+    ),
+    ("excluded_categories", &["name"]),
     ("profiles", &["id", "name", "visible"]),
     (
         "profile_lines",

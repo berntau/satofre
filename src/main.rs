@@ -52,6 +52,10 @@ enum Cmd {
     Price { date: String, btc_brl: f64 },
     /// Define a taxa de câmbio de uma moeda para BRL (ex.: satofre fx USD 5.70)
     Fx { currency: String, brl: f64 },
+    /// Importa preços do BTC em BRL de um CSV (colunas: date,btc_brl)
+    PriceImport { file: String },
+    /// Alterna uma categoria na lista de categorias excluídas dos relatórios analíticos
+    ExcludeCategory { name: String },
     /// Cria um backup criptografado de todos os dados (para levar a outro PC)
     Backup {
         file: String,
@@ -247,6 +251,51 @@ fn main() -> Result<()> {
             db::set_fx(&conn, &currency, brl)?;
             println!("câmbio {currency} = R$ {brl:.4}");
         }
+        Cmd::PriceImport { file } => {
+            if !std::path::Path::new(&file).exists() {
+                anyhow::bail!("arquivo não encontrado: {file}");
+            }
+            let text = std::fs::read_to_string(&file)?;
+            let mut n = 0usize;
+            for line in text.lines() {
+                let l = line.trim();
+                if l.is_empty() || l.to_lowercase().starts_with("date") {
+                    continue;
+                }
+                let parts: Vec<&str> = l
+                    .split(|c| c == ',' || c == ';' || c == '\t')
+                    .map(|x| x.trim())
+                    .collect();
+                if parts.len() < 2 {
+                    continue;
+                }
+                let date = parts[0];
+                if chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_err() {
+                    continue;
+                }
+                let Ok(v) = parts[1].parse::<f64>() else {
+                    continue;
+                };
+                if v <= 0.0 {
+                    continue;
+                }
+                conn.execute(
+                    "INSERT INTO prices(date, btc_brl) VALUES (?1,?2)
+                     ON CONFLICT(date) DO UPDATE SET btc_brl = excluded.btc_brl",
+                    rusqlite::params![date, v],
+                )?;
+                n += 1;
+            }
+            report::update_snapshots(&conn)?;
+            println!("{n} preços importados de {file}");
+        }
+        Cmd::ExcludeCategory { name } => {
+            let added = db::toggle_excluded_category(&conn, &name)?;
+            println!(
+                "categoria '{name}' {} das excluídas dos relatórios",
+                if added { "adicionada" } else { "removida" }
+            );
+        }
         Cmd::Backup { file, password } => {
             let (pw, confirm) = match password {
                 Some(p) => (p, false),
@@ -281,6 +330,7 @@ fn main() -> Result<()> {
         Cmd::Tui => tui::run(&mut conn, &db_path, password.clone())?,
         Cmd::Mcp { port } => mcp::serve(&conn, port)?,
     }
+    let _ = report::update_snapshots(&conn);
     Ok(())
 }
 

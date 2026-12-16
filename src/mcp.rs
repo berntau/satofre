@@ -124,10 +124,13 @@ fn handle_rpc(conn: &Connection, req: &Value) -> Value {
             let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or(json!({}));
             match call_tool(conn, name, &args) {
-                Ok(text) => Ok(json!({
+                Ok(text) => {
+                    let _ = report::update_snapshots(conn);
+                    Ok(json!({
                     "content": [{ "type": "text", "text": text }],
                     "isError": false
-                })),
+                }))
+                }
                 Err(e) => Ok(json!({
                     "content": [{ "type": "text", "text": format!("erro: {e}") }],
                     "isError": true
@@ -249,6 +252,72 @@ fn tools_list() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": { "month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" } }
+            }
+        },
+        {
+            "name": "get_monthly_totals",
+            "description": "Totais mensais: patrimônio, % vs mês anterior e ano anterior, receitas/despesas fiat, BTC comprado/vendido/renda/despesas.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "end_month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" },
+                    "months": { "type": "integer", "description": "quantidade de meses (padrão 12)" }
+                }
+            }
+        },
+        {
+            "name": "get_wealth_series",
+            "description": "Série mensal de patrimônio (R$ e sats) dos últimos N meses.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "end_month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" },
+                    "months": { "type": "integer", "description": "padrão 12" }
+                }
+            }
+        },
+        {
+            "name": "get_burn_rate",
+            "description": "Burn rate do mês: gasto até agora, média diária, projeção de fechamento, mediana 12m e comparação.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" } }
+            }
+        },
+        {
+            "name": "get_fixed_vs_variable",
+            "description": "Despesas fixas (vinculadas a despesa fixa) vs variáveis no mês.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" } }
+            }
+        },
+        {
+            "name": "get_statistics",
+            "description": "Estatísticas: mediana de despesas 12m (e YoY), mediana em sats e cobertura do patrimônio em meses.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "get_sats_metrics",
+            "description": "Sats ganhos e gastos por mês (convertendo fiat pelo preço da data) e stack velocity.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "end_month": { "type": "string", "description": "AAAA-MM (padrão: mês atual)" },
+                    "months": { "type": "integer", "description": "padrão 12" }
+                }
+            }
+        },
+        {
+            "name": "set_excluded_category",
+            "description": "Exclui (ou inclui de volta) uma categoria dos relatórios analíticos (burn rate, fixas vs variáveis, estatísticas).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "excluded": { "type": "boolean", "description": "true = excluir; false = incluir de volta" }
+                },
+                "required": ["name", "excluded"]
             }
         },
         {
@@ -710,6 +779,10 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 "stack_decline_pct": a.stack_decline_pct,
                 "now_brl": a.now_cents as f64 / 100.0,
                 "now_sats": a.now_sats,
+                "max_drawdown_pct": a.max_drawdown_pct,
+                "max_drawdown_date": a.max_drawdown_date,
+                "days_under_water": a.days_under_water,
+                "btc_price_to_hit_ath": a.btc_price_to_ath,
             })
             .to_string())
         }
@@ -925,6 +998,111 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
             let comment = arg_str(args, "comment").unwrap_or("");
             let id = db::insert_line(conn, p.id, &kind, &date, sats, cents, comment)?;
             Ok(json!({"id": id, "profile": p.name, "sats": sats, "amount_brl": amount_brl}).to_string())
+        }
+        "get_monthly_totals" => {
+            let end_month = arg_str(args, "end_month").map(|s| s.to_string()).unwrap_or_else(current_month);
+            let n = args.get("months").and_then(|v| v.as_i64()).unwrap_or(12).clamp(1, 48) as usize;
+            let arr: Vec<Value> = report::monthly_totals(conn, &end_month, n)?
+                .into_iter()
+                .map(|m| json!({
+                    "month": m.month,
+                    "total_brl": if m.total_cents >= 0 { Some(m.total_cents as f64 / 100.0) } else { None },
+                    "pct_prev_month": m.pct_prev_month,
+                    "pct_prev_year": m.pct_prev_year,
+                    "income_brl": m.income_cents as f64 / 100.0,
+                    "expenses_brl": m.expense_cents as f64 / 100.0,
+                    "btc_bought_sats": m.btc_bought_sats,
+                    "btc_sold_sats": m.btc_sold_sats,
+                    "btc_income_sats": m.btc_income_sats,
+                    "btc_expense_sats": m.btc_expense_sats,
+                }))
+                .collect();
+            Ok(Value::Array(arr).to_string())
+        }
+        "get_wealth_series" => {
+            let end_month = arg_str(args, "end_month").map(|s| s.to_string()).unwrap_or_else(current_month);
+            let n = args.get("months").and_then(|v| v.as_i64()).unwrap_or(12).clamp(1, 48) as usize;
+            let arr: Vec<Value> = report::monthly_series(conn, &end_month, n)?
+                .into_iter()
+                .map(|r| json!({
+                    "month": r.month,
+                    "total_brl": if r.value_cents >= 0 { Some(r.value_cents as f64 / 100.0) } else { None },
+                    "btc_sats": if r.btc_sats >= 0 { Some(r.btc_sats) } else { None },
+                }))
+                .collect();
+            Ok(Value::Array(arr).to_string())
+        }
+        "get_burn_rate" => {
+            let month = arg_str(args, "month").map(|s| s.to_string()).unwrap_or_else(current_month);
+            let b = report::burn_rate(conn, &month)?;
+            Ok(json!({
+                "month": b.month,
+                "spent_so_far_brl": b.spent_cents as f64 / 100.0,
+                "days_elapsed": b.days_elapsed,
+                "days_in_month": b.days_in_month,
+                "avg_daily_brl": b.avg_daily_cents as f64 / 100.0,
+                "projected_month_end_brl": b.projected_cents.map(|p| p as f64 / 100.0),
+                "median_month_12m_brl": b.median_cents as f64 / 100.0,
+                "vs_median_pct": b.vs_median_pct,
+            })
+            .to_string())
+        }
+        "get_fixed_vs_variable" => {
+            let month = arg_str(args, "month").map(|s| s.to_string()).unwrap_or_else(current_month);
+            let f = report::fixed_vs_variable(conn, &month)?;
+            let total = (f.fixed_cents + f.variable_cents).max(1);
+            Ok(json!({
+                "month": month,
+                "fixed_brl": f.fixed_cents as f64 / 100.0,
+                "variable_brl": f.variable_cents as f64 / 100.0,
+                "fixed_pct": f.fixed_cents as f64 / total as f64 * 100.0,
+                "variable_pct": f.variable_cents as f64 / total as f64 * 100.0,
+            })
+            .to_string())
+        }
+        "get_statistics" => {
+            let st = report::statistics(conn)?;
+            let sm = report::stack_metrics(conn);
+            let t = report::totals_now(conn);
+            let usd = report::fx_rate(conn, "USD").filter(|r| *r > 0.0).map(|r| t.total_brl_cents as f64 / 100.0 / r);
+            Ok(json!({
+                "median_expenses_12m_brl": st.median_expenses_cents as f64 / 100.0,
+                "median_expenses_prev_12m_brl": st.median_prev_cents as f64 / 100.0,
+                "median_expenses_yoy_pct": st.yoy_pct,
+                "median_expenses_12m_sats": st.median_sats,
+                "wealth_coverage_months": st.coverage_months,
+                "stack_sats": sm.sats,
+                "stack_pct_of_supply": sm.pct_supply,
+                "people_with_same_stack": sm.people_same_stack,
+                "total_usd": usd,
+            })
+            .to_string())
+        }
+        "get_sats_metrics" => {
+            let end_month = arg_str(args, "end_month").map(|s| s.to_string()).unwrap_or_else(current_month);
+            let n = args.get("months").and_then(|v| v.as_i64()).unwrap_or(12).clamp(1, 48) as usize;
+            let arr: Vec<Value> = report::sats_metrics(conn, &end_month, n)?
+                .into_iter()
+                .map(|m| json!({
+                    "month": m.month,
+                    "earned_sats": m.earned_sats,
+                    "spent_sats": m.spent_sats,
+                    "bought_sats": m.bought_sats,
+                    "sold_sats": m.sold_sats,
+                    "stack_velocity_sats": m.velocity_sats,
+                }))
+                .collect();
+            Ok(Value::Array(arr).to_string())
+        }
+        "set_excluded_category" => {
+            let name = req_str(args, "name")?;
+            let excluded = args.get("excluded").and_then(|v| v.as_bool()).unwrap_or(true);
+            if excluded {
+                conn.execute("INSERT OR IGNORE INTO excluded_categories(name) VALUES (?1)", [&name])?;
+            } else {
+                conn.execute("DELETE FROM excluded_categories WHERE name = ?1 COLLATE NOCASE", [&name])?;
+            }
+            Ok(json!({"name": name, "excluded": excluded, "all": db::excluded_categories(conn)?}).to_string())
         }
         other => Err(anyhow!("ferramenta desconhecida: {other}")),
     }
