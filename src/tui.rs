@@ -2034,6 +2034,143 @@ fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
     Span::styled(format!(" {shown:<28} "), style)
 }
 
+fn sidebar_width(width: u16) -> u16 {
+    if width >= 116 {
+        22
+    } else if width >= 110 {
+        20
+    } else {
+        0
+    }
+}
+
+fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BORDER))
+        .style(Style::default().bg(PANEL).fg(TEXT))
+        .padding(Padding::horizontal(1));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if inner.height < 5 || inner.width < 10 {
+        return;
+    }
+    let chunks = Layout::vertical([
+        Constraint::Length(2),
+        Constraint::Length(1),
+        Constraint::Length(1),
+        Constraint::Length(6),
+        Constraint::Min(0),
+        Constraint::Length(4),
+    ])
+    .split(inner);
+
+    // marca (mesmo estilo do topo: ₿ laranja + satofre em negrito)
+    let brand = vec![
+        Line::from(vec![
+            Span::styled(
+                "₿ ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "satofre",
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+        ]),
+        Line::from(Span::styled("finanças em sats", Style::default().fg(DIM))),
+    ];
+    f.render_widget(Paragraph::new(brand), chunks[0]);
+
+    let sep = "─".repeat(inner.width as usize);
+    f.render_widget(
+        Paragraph::new(Span::styled(sep.clone(), Style::default().fg(BORDER))),
+        chunks[1],
+    );
+
+    // menu vertical
+    let names = [
+        "Resumo",
+        "Transações",
+        "Fixos",
+        "Ativos",
+        "Preço Médio",
+        "Relatórios",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let y = chunks[3].y + i as u16;
+        // clique em qualquer ponto da linha (inclusive borda/padding) seleciona a aba
+        app.tab_hits.push(Rect::new(area.x, y, area.width, 1));
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        if i == app.tab {
+            let label = format!(" {} {} ", i + 1, name);
+            let padded = format!("{:<width$}", label, width = inner.width as usize);
+            f.render_widget(
+                Paragraph::new(Span::styled(
+                    padded,
+                    Style::default()
+                        .bg(ACCENT)
+                        .fg(BG)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                row,
+            );
+        } else {
+            let line = Line::from(vec![
+                Span::styled(
+                    format!(" {} ", i + 1),
+                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(*name, Style::default().fg(MUTED)),
+            ]);
+            f.render_widget(Paragraph::new(line), row);
+        }
+    }
+
+    // rodapé da lateral: privacidade, MCP e versão
+    let status_h = chunks[5].height as usize;
+    let mut status: Vec<Line> = vec![Line::from(Span::styled(
+        "─".repeat(inner.width as usize),
+        Style::default().fg(BORDER),
+    ))];
+    if status_h >= 4 {
+        if app.hide_values {
+            status.push(Line::from(Span::styled(
+                " ● oculto",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )));
+        } else {
+            status.push(Line::from(""));
+        }
+        if app.mcp_running {
+            status.push(Line::from(Span::styled(
+                trunc(&format!(" MCP ● on :{}", app.mcp_port), inner.width as usize),
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+            )));
+        } else {
+            status.push(Line::from(Span::styled(
+                " MCP ○ off (m)",
+                Style::default().fg(DIM),
+            )));
+        }
+        status.push(Line::from(Span::styled(
+            format!(" v{}", env!("CARGO_PKG_VERSION")),
+            Style::default().fg(DIM),
+        )));
+    } else if status_h >= 2 {
+        let txt = if app.mcp_running {
+            format!(" MCP ● on :{}", app.mcp_port)
+        } else {
+            " MCP ○ off (m)".to_string()
+        };
+        status.push(Line::from(Span::styled(
+            trunc(&txt, inner.width as usize),
+            Style::default().fg(DIM),
+        )));
+    }
+    f.render_widget(Paragraph::new(status), chunks[5]);
+}
+
 fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.tab_hits.clear();
@@ -2041,67 +2178,95 @@ fn draw(f: &mut Frame, app: &mut App) {
     app.list_area = None;
     f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
 
+    let sw = sidebar_width(area.width);
+    let main_area = if sw > 0 {
+        draw_sidebar(f, app, Rect::new(area.x, area.y, sw, area.height));
+        Rect::new(
+            area.x + sw,
+            area.y,
+            area.width.saturating_sub(sw),
+            area.height,
+        )
+    } else {
+        area
+    };
+
     let chunks = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
     ])
-    .split(area);
+    .split(main_area);
 
-    // ---------- barra superior: marca + abas
-    let names = [
-        ("1", "Resumo"),
-        ("2", "Transações"),
-        ("3", "Fixos"),
-        ("4", "Ativos"),
-        ("5", "Preço Médio"),
-        ("6", "Relatórios"),
-    ];
-    let mut spans: Vec<Span> = vec![
-        Span::raw(" "),
-        Span::styled("₿ ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
-        Span::styled("satofre", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
-        Span::raw("  "),
-    ];
-    let mut cursor_x = chunks[0].x
-        + spans
-            .iter()
-            .map(|sp| sp.width() as u16)
-            .sum::<u16>();
-    for (i, (k, name)) in names.iter().enumerate() {
-        let label = format!(" {k} {name} ");
-        let w = label.chars().count() as u16;
-        app.tab_hits
-            .push(Rect::new(cursor_x, chunks[0].y, w, 1));
-        cursor_x = cursor_x.saturating_add(w + 1);
-        if i == app.tab {
+    let tab_names = ["Resumo", "Transações", "Fixos", "Ativos", "Preço Médio", "Relatórios"];
+
+    if sw > 0 {
+        // ---------- barra superior (modo lateral): caminho + badges
+        let left = Line::from(vec![
+            Span::raw(" "),
+            Span::styled("› ", Style::default().fg(DIM)),
+            Span::styled(
+                tab_names[app.tab.min(5)],
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+        ]);
+        f.render_widget(Paragraph::new(left), chunks[0]);
+    } else {
+        // ---------- barra superior (terminal estreito): marca + abas horizontais
+        let names = [
+            ("1", "Resumo"),
+            ("2", "Transações"),
+            ("3", "Fixos"),
+            ("4", "Ativos"),
+            ("5", "Preço Médio"),
+            ("6", "Relatórios"),
+        ];
+        let mut spans: Vec<Span> = vec![
+            Span::raw(" "),
+            Span::styled("₿ ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+            Span::styled("satofre", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+            Span::raw("  "),
+        ];
+        let mut cursor_x = chunks[0].x
+            + spans
+                .iter()
+                .map(|sp| sp.width() as u16)
+                .sum::<u16>();
+        for (i, (k, name)) in names.iter().enumerate() {
+            let label = format!(" {k} {name} ");
+            let w = label.chars().count() as u16;
+            app.tab_hits
+                .push(Rect::new(cursor_x, chunks[0].y, w, 1));
+            cursor_x = cursor_x.saturating_add(w + 1);
+            if i == app.tab {
+                spans.push(Span::styled(
+                    label,
+                    Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
+                ));
+            } else {
+                spans.push(Span::styled(label, Style::default().fg(MUTED)));
+            }
+            spans.push(Span::raw(" "));
+        }
+        if app.hide_values {
             spans.push(Span::styled(
-                label,
-                Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
+                " ● oculto ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        }
+        if app.mcp_running {
+            spans.push(Span::styled(
+                format!("  MCP ● on :{} ", app.mcp_port),
+                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
             ));
         } else {
-            spans.push(Span::styled(label, Style::default().fg(MUTED)));
+            spans.push(Span::styled(
+                "  MCP ○ off (m) ".to_string(),
+                Style::default().fg(DIM),
+            ));
         }
-        spans.push(Span::raw(" "));
+        f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
     }
-    if app.hide_values {
-        spans.push(Span::styled(
-            " ● oculto ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        ));
-    }
-    if app.mcp_running {
-        spans.push(Span::styled(
-            format!("  MCP ● on :{} ", app.mcp_port),
-            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
-        ));
-    } else {
-        spans.push(Span::styled(
-            format!("  MCP ○ off (m) "),
-            Style::default().fg(DIM),
-        ));
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
 
     let body = Rect {
         x: chunks[1].x + 1,
@@ -2310,6 +2475,9 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     let w = full.width.saturating_sub(4).min(116);
     let h = full.height.saturating_sub(2).min(34);
     let area = centered_rect(full, w, h);
+    // fundo limpo atrás do modal (cobre menu lateral e conteúdo)
+    f.render_widget(Clear, full);
+    f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), full);
     f.render_widget(Clear, area);
     let block = panel_block("Ajuda · atalhos");
     let inner = block.inner(area);
@@ -2334,7 +2502,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     ][app.tab.min(5)];
     let mut left: Vec<Line> = Vec::new();
     left.push(help_head("Navegação"));
-    left.push(help_key("1–6", "ir direto para a aba"));
+    left.push(help_key("1–6", "ir direto para a aba (menu lateral)"));
     left.push(help_key("Tab/Shift+Tab", "próxima / anterior aba"));
     left.push(help_key("h l ← →", "abas (em Relatórios: páginas)"));
     left.push(help_key("j k ↑ ↓", "mover seleção"));
@@ -2371,7 +2539,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
     right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
     right.push(help_head("Mouse"));
-    right.push(help_plain("clique nas abas/páginas e nas linhas das listas"));
+    right.push(help_plain("clique no menu lateral, nas páginas e nas linhas das listas"));
     right.push(help_plain("roda do mouse rola as listas"));
     right.push(help_head("Confirmação de exclusão"));
     right.push(help_plain("s ou Enter exclui · n ou Esc cancela"));

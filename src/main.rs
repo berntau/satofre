@@ -3,9 +3,11 @@ mod db;
 mod import;
 mod mcp;
 mod report;
+mod splash;
 mod tui;
 
 use anyhow::Result;
+use std::io::IsTerminal;
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -155,6 +157,7 @@ fn main() -> Result<()> {
         .db
         .clone()
         .unwrap_or_else(|| default_db_path().to_string_lossy().to_string());
+    let wants_tui = matches!(&cli.cmd, None | Some(Cmd::Tui));
 
     // comandos que operam no arquivo diretamente
     match &cli.cmd {
@@ -177,7 +180,16 @@ fn main() -> Result<()> {
     let password = if db::is_encrypted_file(&db_path) {
         Some(match db_password(&cli)? {
             Some(p) => p,
-            None => ask_secret("Senha do banco: ")?,
+            None => {
+                // na abertura da TUI, anima a moeda de BTC carregando antes de pedir a senha
+                if wants_tui
+                    && std::io::stdin().is_terminal()
+                    && std::io::stdout().is_terminal()
+                {
+                    let _ = splash::play();
+                }
+                ask_secret("Senha do banco: ")?
+            }
         })
     } else {
         None

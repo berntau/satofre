@@ -95,11 +95,17 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 
 ## TUI
 
+Em terminais com pelo menos 110 colunas há um **menu lateral fixo** à esquerda com a marca
+`₿ satofre`, as 6 abas (a ativa destacada em laranja), o selo `● oculto`, o indicador do MCP
+(`MCP ● on :5200` / `MCP ○ off (m)`) e a versão. Em terminais mais estreitos o menu vira abas
+horizontais no topo. O topo da área principal mostra o caminho da aba atual (`› Transações`) e o
+rodapé mostra as teclas contextuais, mensagens e `? ajuda`.
+
 | Tecla | Onde | Ação |
 |---|---|---|
 | `q` / `Ctrl+C` | geral | sair (`Ctrl+C` sai de qualquer tela, inclusive formulários) |
 | `?` | geral | ajuda com todos os atalhos (rolável com `j`/`k`/`PgUp`/`PgDn`; fecha com `?` ou `Esc`) |
-| `1`–`6` | geral | ir direto para a aba: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios |
+| `1`–`6` | geral | ir direto para a aba no menu lateral: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios |
 | `Tab` / `Shift+Tab` | geral | próxima / anterior aba |
 | `←` `→` / `h` `l` | geral | trocar de aba (em Relatórios: página anterior/próxima) |
 | `↑` `↓` / `j` `k` | listas | rolar seleção |
@@ -124,7 +130,7 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `t` | Relatórios (Evolução) | alterna o período do gráfico (6 / 12 / 24 / 60 meses) |
 | `o` | geral | ocultar / mostrar valores (modo privacidade) |
 | `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no topo) |
-| mouse | geral | clique nas abas, nas páginas de Relatórios e nas linhas das listas; roda do mouse rola as listas |
+| mouse | geral | clique no menu lateral, nas páginas de Relatórios e nas linhas das listas; roda do mouse rola as listas |
 
 O rodapé mostra as teclas da aba atual à esquerda e a mensagem + `? ajuda` à direita. Na aba
 Transações, a barra de filtros exibe a busca, os filtros ativos (`conta: … ×`, `categoria: … ×`)
@@ -267,6 +273,8 @@ satofre --db satofre.db rekey        # troca a senha
 satofre --db satofre.db decrypt      # volta para texto claro
 ```
 
+- Ao abrir a TUI de um banco criptografado, uma **moeda de BTC carrega lentamente** na tela
+  (~2 s; qualquer tecla pula) antes de pedir a senha.
 - Em scripts/automação: `--db-password <senha>` ou variável `SATOFRE_PASSWORD` (evite deixar
   a senha no histórico do shell).
 - Apague o `.pre-encrypt.bak` (cópia em texto claro) depois de confirmar que a senha funciona.
