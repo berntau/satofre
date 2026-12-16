@@ -196,6 +196,10 @@ lançamentos, categorias, evolução) continuam visíveis. Tecle `o` de novo par
 O `satofre` pode expor os dados para uma IA local via **MCP (HTTP JSON-RPC 2.0)**, no mesmo
 esquema do Valt:
 
+Alterações feitas pelo MCP (ou por qualquer comando CLI em outro terminal) são **detectadas
+automaticamente** pela TUI aberta em até ~250 ms — ela recarrega e mostra `atualizado
+automaticamente` no rodapé, sem precisar teclar `r`.
+
 Pode ser ligado de duas formas:
 
 - **Na TUI:** tecle **`m`** — o topo mostra `MCP ● on :5200` (ou `MCP ○ off (m)`); `m` de novo desliga.

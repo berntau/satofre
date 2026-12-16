@@ -4,6 +4,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
+use std::time::{Duration, SystemTime};
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -246,6 +247,15 @@ struct App<'a> {
     mcp_running: bool,
     mcp_stop: Option<Arc<AtomicBool>>,
     mcp_handle: Option<JoinHandle<()>>,
+    db_stamp: Option<(SystemTime, u64)>,
+}
+
+fn file_stamp(path: &str) -> Option<(SystemTime, u64)> {
+    if path.is_empty() {
+        return None;
+    }
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 impl<'a> App<'a> {
@@ -281,6 +291,7 @@ impl<'a> App<'a> {
             mcp_running: false,
             mcp_stop: None,
             mcp_handle: None,
+            db_stamp: None,
         };
         a.reload()?;
         Ok(a)
@@ -307,6 +318,9 @@ impl<'a> App<'a> {
         }
         self.price = db::latest_price(self.conn, "9999-12-31")?;
         self.apply_filters();
+        if !self.db_path.is_empty() {
+            self.db_stamp = file_stamp(&self.db_path);
+        }
         Ok(())
     }
 
@@ -642,6 +656,7 @@ pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) ->
     let mut app = App::new(conn)?;
     app.db_path = db_path.to_string();
     app.db_password = db_password;
+    app.db_stamp = file_stamp(db_path);
     let res = event_loop(&mut terminal, &mut app);
 
     // desliga o MCP ao sair
@@ -661,12 +676,27 @@ pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) ->
 fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &mut App) -> Result<()> {
     loop {
         terminal.draw(|f| draw(f, app))?;
-        if let Event::Key(k) = event::read()? {
-            if k.kind == KeyEventKind::Release {
-                continue;
+
+        if event::poll(Duration::from_millis(250))? {
+            if let Event::Key(k) = event::read()? {
+                if k.kind == KeyEventKind::Release {
+                    continue;
+                }
+                if handle_key(app, k)? {
+                    break;
+                }
             }
-            if handle_key(app, k)? {
-                break;
+        }
+
+        // alteração externa (MCP em thread, CLI, outro processo): recarrega sozinho
+        let cur = file_stamp(&app.db_path);
+        if cur.is_some() && cur != app.db_stamp {
+            match app.reload() {
+                Ok(_) => {
+                    app.db_stamp = cur;
+                    app.message = Some("atualizado automaticamente".into());
+                }
+                Err(_) => {}
             }
         }
     }
