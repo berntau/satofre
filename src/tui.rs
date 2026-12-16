@@ -7,10 +7,13 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
 };
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Cell, Clear, Paragraph, Row, Table, TableState, Tabs, Wrap};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::{
+    Block, BorderType, Borders, Cell, Clear, Padding, Paragraph, Row, Sparkline, Table, TableState,
+    Wrap,
+};
 use ratatui::{Frame, Terminal};
 use rusqlite::Connection;
 
@@ -1652,45 +1655,132 @@ fn profile_summary(lines: &[db::ProfileLine]) -> (i64, i64, f64) {
     (qty, cost, avg_cents_per_btc)
 }
 
+// ------------------------------- tema -------------------------------
+const BG: Color = Color::Rgb(13, 17, 23);
+const PANEL: Color = Color::Rgb(22, 27, 34);
+const BORDER: Color = Color::Rgb(48, 54, 61);
+const ACCENT: Color = Color::Rgb(247, 147, 26);
+const GREEN: Color = Color::Rgb(63, 185, 80);
+const RED: Color = Color::Rgb(248, 81, 73);
+const MUTED: Color = Color::Rgb(139, 148, 158);
+const TEXT: Color = Color::Rgb(230, 237, 243);
+const DIM: Color = Color::Rgb(72, 79, 88);
+const SELBG: Color = Color::Rgb(48, 54, 61);
+
+fn panel_block(title: &str) -> Block<'static> {
+    Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(BORDER))
+        .style(Style::default().bg(PANEL).fg(TEXT))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            format!(" {title} "),
+            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+        ))
+}
+
+fn cell_r(s: String, style: Style) -> Cell<'static> {
+    Cell::from(Text::from(
+        Line::from(Span::styled(s, style)).alignment(Alignment::Right),
+    ))
+}
+
+fn hdr(cols: &[(&'static str, bool)]) -> Row<'static> {
+    let style = Style::default().fg(MUTED).add_modifier(Modifier::BOLD);
+    Row::new(
+        cols.iter()
+            .map(|(c, right)| {
+                if *right {
+                    Cell::from(Text::from(
+                        Line::from(Span::styled(*c, style)).alignment(Alignment::Right),
+                    ))
+                } else {
+                    Cell::from(Span::styled(*c, style))
+                }
+            })
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn label_span(label: &str, focused: bool) -> Span<'static> {
+    let style = if focused {
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(MUTED)
+    };
+    Span::styled(format!("{:<14}", label), style)
+}
+
+fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
+    let shown = if is_text && focused {
+        format!("{value}▏")
+    } else {
+        value.to_string()
+    };
+    let style = if focused {
+        Style::default().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(TEXT).bg(Color::Rgb(33, 38, 45))
+    };
+    Span::styled(format!(" {shown:<28} "), style)
+}
+
 fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
+    f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
+
     let chunks = Layout::vertical([
-        Constraint::Length(3),
+        Constraint::Length(1),
         Constraint::Min(3),
         Constraint::Length(1),
     ])
     .split(area);
 
-    let titles = [
-        "1 Resumo",
-        "2 Transações",
-        "3 Fixos",
-        "4 Ativos",
-        "5 Preço Médio",
-        "6 Relatórios",
+    // ---------- barra superior: marca + abas
+    let names = [
+        ("1", "Resumo"),
+        ("2", "Transações"),
+        ("3", "Fixos"),
+        ("4", "Ativos"),
+        ("5", "Preço Médio"),
+        ("6", "Relatórios"),
     ];
-    let tabs = Tabs::new(titles.iter().map(|t| Line::from(*t)).collect::<Vec<_>>())
-        .select(app.tab)
-        .style(Style::default().fg(Color::Gray))
-        .highlight_style(
-            Style::default()
-                .fg(Color::Black)
-                .bg(Color::Yellow)
-                .add_modifier(Modifier::BOLD),
-        )
-        .block(Block::default().borders(Borders::ALL).title("SATOFRE · local · sats"));
-    f.render_widget(tabs, chunks[0]);
+    let mut spans: Vec<Span> = vec![
+        Span::raw(" "),
+        Span::styled("₿ ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("satofre", Style::default().fg(TEXT).add_modifier(Modifier::BOLD)),
+        Span::raw("  "),
+    ];
+    for (i, (k, name)) in names.iter().enumerate() {
+        if i == app.tab {
+            spans.push(Span::styled(
+                format!(" {k} {name} "),
+                Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
+            ));
+        } else {
+            spans.push(Span::styled(format!(" {k} {name} "), Style::default().fg(MUTED)));
+        }
+        spans.push(Span::raw(" "));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
 
+    let body = Rect {
+        x: chunks[1].x + 1,
+        y: chunks[1].y,
+        width: chunks[1].width.saturating_sub(2),
+        height: chunks[1].height.saturating_sub(1),
+    };
     match app.tab {
-        0 => draw_dashboard(f, app, chunks[1]),
-        1 => draw_transactions(f, app, chunks[1]),
-        2 => draw_fixed(f, app, chunks[1]),
-        3 => draw_assets(f, app, chunks[1]),
-        4 => draw_profiles(f, app, chunks[1]),
-        _ => draw_reports(f, app, chunks[1]),
+        0 => draw_dashboard(f, app, body),
+        1 => draw_transactions(f, app, body),
+        2 => draw_fixed(f, app, body),
+        3 => draw_assets(f, app, body),
+        4 => draw_profiles(f, app, body),
+        _ => draw_reports(f, app, body),
     }
 
-    // modal / popups
+    // ---------- modal / popups
     match &app.mode {
         Mode::TxForm(fm) => draw_tx_form(f, app, fm),
         Mode::AccForm(fm) => draw_acc_form(f, fm),
@@ -1699,124 +1789,166 @@ fn draw(f: &mut Frame, app: &mut App) {
         Mode::ProfileForm(fm) => draw_profile_form(f, fm),
         Mode::LineForm(fm) => draw_line_form(f, fm),
         Mode::ConfirmDelete { label, .. } => {
-            let area = centered_rect(f.area(), 60, 7);
+            let area = centered_rect(f.area(), 62, 7);
             f.render_widget(Clear, area);
+            let block = panel_block("Confirmar exclusão");
+            let inner = block.inner(area);
+            f.render_widget(block, area);
             let txt = vec![
-                Line::from(Span::styled(label.clone(), Style::default().fg(Color::White))),
+                Line::from(Span::styled(label.clone(), Style::default().fg(TEXT))),
                 Line::from(""),
-                Line::from(Span::styled(
-                    "s = excluir   ·   n / Esc = cancelar",
-                    Style::default().fg(Color::Yellow),
-                )),
+                Line::from(vec![
+                    Span::styled(" s ", Style::default().bg(RED).fg(BG).add_modifier(Modifier::BOLD)),
+                    Span::styled(" excluir      ", Style::default().fg(MUTED)),
+                    Span::styled(" n / Esc ", Style::default().bg(SELBG).fg(TEXT)),
+                    Span::styled(" cancelar", Style::default().fg(MUTED)),
+                ]),
             ];
-            let p = Paragraph::new(txt)
-                .block(Block::default().borders(Borders::ALL).title("Confirmar exclusão"))
-                .wrap(Wrap { trim: true });
-            f.render_widget(p, area);
+            f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
         }
         _ => {}
     }
 
+    // ---------- rodapé: dicas + mensagem
     let help = match &app.mode {
         Mode::Normal if app.tab == 1 => {
-            "a nova · e editar · d excluir · / buscar · f conta · c categoria · x limpar filtros · Tab abas · q sair"
+            "a nova · e editar · d excluir · / buscar · f conta · c categoria · x limpar · Tab abas · q sair"
         }
         Mode::Normal if app.tab == 2 => {
-            "a nova fixa · e editar · d excluir · Enter/p pagar ou desfazer · [ ] mudar mês · Tab abas · q sair"
+            "a nova fixa · e editar · d excluir · Enter pagar/desfazer · [ ] mês · q sair"
         }
-        Mode::Normal if app.tab == 3 => {
-            "a novo ativo · e editar · p preço · d excluir · Tab abas · q sair"
-        }
+        Mode::Normal if app.tab == 3 => "a novo ativo · e editar · p preço · d excluir · q sair",
         Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
-            "a nova linha · e editar · d excluir · Esc voltar aos perfis · Tab abas · q sair"
+            "a nova linha · e editar · d excluir · Esc voltar · q sair"
         }
-        Mode::Normal if app.tab == 4 => {
-            "a novo perfil · e renomear · d excluir · Enter abrir · Tab abas · q sair"
-        }
-        Mode::Normal if app.tab == 5 => "[ ] mudar mês · Tab abas · q sair",
+        Mode::Normal if app.tab == 4 => "a novo perfil · e renomear · d excluir · Enter abrir · q sair",
+        Mode::Normal if app.tab == 5 => "[ ] mudar mês · q sair",
         Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · Tab abas · q sair",
         Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · q sair",
         Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar",
-        _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar campo · Enter salvar · Esc cancelar",
+        _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
     };
-    let status = match &app.message {
-        Some(m) => format!("  ·  {m}"),
-        None => String::new(),
-    };
-    let footer = Paragraph::new(Line::from(vec![
-        Span::styled(help, Style::default().fg(Color::DarkGray)),
-        Span::styled(status, Style::default().fg(Color::Green)),
-    ]));
-    f.render_widget(footer, chunks[2]);
+    let mut foot: Vec<Span> = vec![
+        Span::raw(" "),
+        Span::styled(help, Style::default().fg(DIM)),
+    ];
+    if let Some(m) = &app.message {
+        foot.push(Span::styled("   ·   ", Style::default().fg(DIM)));
+        foot.push(Span::styled(
+            m.clone(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(foot)), chunks[2]);
 }
 
 fn draw_dashboard(f: &mut Frame, app: &mut App, area: Rect) {
-    let (total_brl, total_sats) = app.totals();
-    let cols = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).split(area);
+    let (total_cents, total_sats) = app.totals();
+    let t = report::totals_now(app.conn);
+    let rows_l = Layout::vertical([Constraint::Length(5), Constraint::Min(3)]).split(area);
 
-    let rows: Vec<Row> = app
-        .accounts
-        .iter()
-        .map(|a| {
-            let color = if a.kind == "btc" { Color::Yellow } else { Color::Green };
-            Row::new(vec![
-                Cell::from(a.name.clone()),
-                Cell::from(a.currency.clone()).style(Style::default().fg(Color::DarkGray)),
-                Cell::from(db::fmt_amount(&a.kind, a.balance)).style(Style::default().fg(color)),
-            ])
-        })
-        .collect();
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Min(14),
-            Constraint::Length(6),
-            Constraint::Length(20),
-        ],
-    )
-    .header(
-        Row::new(vec!["Conta", "Moeda", "Saldo"])
-            .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-    )
-    .block(Block::default().borders(Borders::ALL).title("Contas"));
-    f.render_widget(table, cols[0]);
-
-    let price_line = match app.price {
-        Some(p) => format!("BTC = R$ {:.2}", p),
-        None => "BTC = (sem preço)".to_string(),
-    };
-    let summary = vec![
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("Patrimônio  ", Style::default().fg(Color::Gray)),
-            Span::styled(
-                db::fmt_brl(total_brl),
-                Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(vec![
-            Span::styled("Em sats     ", Style::default().fg(Color::Gray)),
-            Span::styled(
-                format!("{total_sats} sats"),
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-        ]),
-        Line::from(""),
-        Line::from(Span::styled(price_line, Style::default().fg(Color::DarkGray))),
-        Line::from(""),
-        Line::from(Span::styled(
-            format!("{} lançamentos", app.txs.len()),
-            Style::default().fg(Color::DarkGray),
-        )),
+    let mut hero: Vec<Line> = Vec::new();
+    hero.push(Line::from(Span::styled("Patrimônio", Style::default().fg(MUTED))));
+    hero.push(Line::from(vec![
+        Span::styled(
+            db::fmt_brl(total_cents),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("   "),
+        Span::styled(format!("≈ {} sats", fmt_int(total_sats)), Style::default().fg(TEXT)),
+    ]));
+    let mut det = vec![
+        Span::styled("contas ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(TEXT)),
+        Span::styled("   ativos ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(TEXT)),
     ];
-    let p = Paragraph::new(summary)
-        .block(Block::default().borders(Borders::ALL).title("Resumo"))
-        .wrap(Wrap { trim: true });
-    f.render_widget(p, cols[1]);
+    if let Some(p) = app.price {
+        det.push(Span::styled("   BTC ", Style::default().fg(DIM)));
+        det.push(Span::styled(
+            db::fmt_brl((p * 100.0).round() as i64),
+            Style::default().fg(TEXT),
+        ));
+    }
+    hero.push(Line::from(det));
+    let hero_block = panel_block("visão geral");
+    let hero_inner = hero_block.inner(rows_l[0]);
+    f.render_widget(hero_block, rows_l[0]);
+    f.render_widget(Paragraph::new(hero), hero_inner);
+
+    let cols = Layout::horizontal([Constraint::Percentage(52), Constraint::Percentage(48)]).split(rows_l[1]);
+
+    // contas
+    if app.accounts.is_empty() {
+        let p = Paragraph::new(Span::styled(
+            "Nenhuma conta — tecle n para criar.",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("contas"));
+        f.render_widget(p, cols[0]);
+    } else {
+        let visible = cols[0].height.saturating_sub(4) as usize;
+        if app.sel < app.offset {
+            app.offset = app.sel;
+        }
+        if visible > 1 && app.sel >= app.offset + visible - 1 {
+            app.offset = app.sel + 2 - visible;
+        }
+        let rows: Vec<Row> = app
+            .accounts
+            .iter()
+            .map(|a| {
+                let (bal_style, cur) = if a.kind == "btc" {
+                    (Style::default().fg(ACCENT), "BTC".to_string())
+                } else {
+                    (Style::default().fg(TEXT), a.currency.clone())
+                };
+                Row::new(vec![
+                    Cell::from(Span::styled(a.name.clone(), Style::default().fg(TEXT))),
+                    Cell::from(Span::styled(cur, Style::default().fg(DIM))),
+                    cell_r(db::fmt_amount(&a.kind, a.balance), bal_style.add_modifier(Modifier::BOLD)),
+                ])
+            })
+            .collect();
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Min(14),
+                Constraint::Length(5),
+                Constraint::Length(18),
+            ],
+        )
+        .header(hdr(&[("Conta", false), ("Moeda", false), ("Saldo", true)]))
+        .block(panel_block("contas"))
+        .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
+        let sel = if app.accounts.is_empty() { None } else { Some(app.sel) };
+        let mut st = TableState::default().with_selected(sel);
+        *st.offset_mut() = app.offset;
+        f.render_stateful_widget(table, cols[0], &mut st);
+    }
+
+    // evolução (sparkline)
+    let end_month = Local::now().format("%Y-%m").to_string();
+    let series = report::monthly_series(app.conn, &end_month, 12).unwrap_or_default();
+    let data: Vec<u64> = series.iter().map(|r| r.value_cents.max(0) as u64).collect();
+    let title = if series.is_empty() {
+        "evolução · 12 meses (R$)".to_string()
+    } else {
+        format!(
+            "evolução · 12 meses (R$) · {} → {}",
+            series.first().map(|r| r.month.as_str()).unwrap_or(""),
+            series.last().map(|r| r.month.as_str()).unwrap_or("")
+        )
+    };
+    let spark = Sparkline::default()
+        .data(&data)
+        .style(Style::default().fg(ACCENT))
+        .block(panel_block(&title));
+    f.render_widget(spark, cols[1]);
 }
 
 fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
-    let visible = area.height.saturating_sub(3) as usize;
+    let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
     }
@@ -1824,39 +1956,54 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
         app.offset = app.sel + 2 - visible;
     }
 
-    let mut title = format!("Transações ({}/{})", app.view.len(), app.txs.len());
+    let mut title = format!("Transações · {} de {}", app.view.len(), app.txs.len());
     if let Some(id) = app.f_account {
         if let Some(a) = app.accounts_lite.iter().find(|a| a.id == id) {
-            title.push_str(&format!("  conta: {}", a.name));
+            title.push_str(&format!(" · conta: {}", a.name));
         }
     }
     if let Some(c) = &app.f_category {
-        title.push_str(&format!("  cat: {}", c));
+        title.push_str(&format!(" · categoria: {c}"));
     }
     if !app.f_search.is_empty() {
-        title.push_str(&format!("  busca: \"{}\"{}", app.f_search, if matches!(app.mode, Mode::Search) { "_" } else { "" }));
+        title.push_str(&format!(
+            " · busca: \"{}\"{}",
+            app.f_search,
+            if matches!(app.mode, Mode::Search) { "_" } else { "" }
+        ));
     }
 
-    let header = Row::new(vec!["Data", "Descrição", "Categoria", "Valor", "Conta"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
+    if app.view.is_empty() {
+        let msg = if app.txs.is_empty() {
+            "Nenhuma transação — tecle a para lançar a primeira."
+        } else {
+            "Nenhuma transação com esses filtros — tecle x para limpar."
+        };
+        let p = Paragraph::new(Span::styled(msg, Style::default().fg(MUTED))).block(panel_block(&title));
+        f.render_widget(p, area);
+        return;
+    }
+
     let rows: Vec<Row> = app
         .view
         .iter()
         .map(|t| {
-            let style = if t.excluded {
-                Style::default().fg(Color::DarkGray)
+            let (desc_style, muted_style, val_style) = if t.excluded {
+                (Style::default().fg(DIM), Style::default().fg(DIM), Style::default().fg(DIM))
             } else {
-                Style::default()
+                (
+                    Style::default().fg(TEXT),
+                    Style::default().fg(MUTED),
+                    Style::default().fg(if t.amount < 0 { RED } else { GREEN }),
+                )
             };
-            let val_color = if t.amount < 0 { Color::Red } else { Color::Green };
             Row::new(vec![
-                Cell::from(t.date.clone()),
-                Cell::from(trunc(&t.description, 34)),
-                Cell::from(t.category.clone()),
-                Cell::from(db::fmt_amount(&t.kind, t.amount)).style(Style::default().fg(val_color)),
-                Cell::from(t.account.clone()),
+                Cell::from(Span::styled(t.date.clone(), Style::default().fg(if t.excluded { DIM } else { MUTED }))),
+                Cell::from(Span::styled(trunc(&t.description, 40), desc_style)),
+                Cell::from(Span::styled(t.category.clone(), muted_style)),
+                cell_r(db::fmt_amount(&t.kind, t.amount), val_style),
+                Cell::from(Span::styled(t.account.clone(), muted_style)),
             ])
-            .style(style)
         })
         .collect();
 
@@ -1864,19 +2011,21 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
         rows,
         [
             Constraint::Length(11),
-            Constraint::Min(30),
+            Constraint::Min(28),
             Constraint::Length(16),
             Constraint::Length(16),
-            Constraint::Length(14),
+            Constraint::Length(13),
         ],
     )
-    .header(header)
-    .block(Block::default().borders(Borders::ALL).title(title))
-    .row_highlight_style(
-        Style::default()
-            .bg(Color::Rgb(40, 40, 60))
-            .add_modifier(Modifier::BOLD),
-    );
+    .header(hdr(&[
+        ("Data", false),
+        ("Descrição", false),
+        ("Categoria", false),
+        ("Valor", true),
+        ("Conta", false),
+    ]))
+    .block(panel_block(&title))
+    .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
 
     let sel = if app.view.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
@@ -1885,7 +2034,7 @@ fn draw_transactions(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
-    let visible = area.height.saturating_sub(3) as usize;
+    let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
     }
@@ -1922,44 +2071,48 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
     );
 
     if app.fixed.is_empty() {
-        let p = Paragraph::new("Nenhuma despesa fixa cadastrada — tecle a para criar.")
-            .block(Block::default().borders(Borders::ALL).title(title))
-            .wrap(Wrap { trim: true });
+        let p = Paragraph::new(Span::styled(
+            "Nenhuma despesa fixa — tecle a para criar.",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block(&title));
         f.render_widget(p, area);
         return;
     }
 
-    let header = Row::new(vec!["Status", "Nome", "Dia", "Valor", "Conta", "Categoria"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let rows: Vec<Row> = app
         .fixed
         .iter()
         .map(|x| {
             let paid = app.fixed_paid.contains_key(&x.id);
             let (status_txt, status_color) = if !x.enabled {
-                ("inativa", Color::DarkGray)
+                ("inativa", DIM)
             } else if paid {
-                ("● PAGO", Color::Green)
+                ("● pago", GREEN)
             } else {
-                ("○ PENDENTE", Color::Yellow)
+                ("○ pendente", ACCENT)
             };
-            let base = if x.enabled { Style::default() } else { Style::default().fg(Color::DarkGray) };
+            let dim = !x.enabled;
+            let name_style = Style::default().fg(if dim { DIM } else { TEXT });
+            let muted = Style::default().fg(if dim { DIM } else { MUTED });
             Row::new(vec![
-                Cell::from(status_txt).style(Style::default().fg(status_color)),
-                Cell::from(trunc(&x.name, 26)),
-                Cell::from(format!("{:02}", x.day)),
-                Cell::from(db::fmt_amount(&x.account_kind, x.amount)),
-                Cell::from(x.account_name.clone()),
-                Cell::from(x.category_name.clone()),
+                Cell::from(Span::styled(status_txt, Style::default().fg(status_color))),
+                Cell::from(Span::styled(trunc(&x.name, 26), name_style)),
+                cell_r(format!("{:02}", x.day), muted),
+                cell_r(
+                    db::fmt_amount(&x.account_kind, x.amount),
+                    if dim { Style::default().fg(DIM) } else { Style::default().fg(TEXT).add_modifier(Modifier::BOLD) },
+                ),
+                Cell::from(Span::styled(x.account_name.clone(), muted)),
+                Cell::from(Span::styled(x.category_name.clone(), muted)),
             ])
-            .style(base)
         })
         .collect();
 
     let table = Table::new(
         rows,
         [
-            Constraint::Length(12),
+            Constraint::Length(11),
             Constraint::Min(20),
             Constraint::Length(4),
             Constraint::Length(14),
@@ -1967,13 +2120,16 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Length(14),
         ],
     )
-    .header(header)
-    .block(Block::default().borders(Borders::ALL).title(title))
-    .row_highlight_style(
-        Style::default()
-            .bg(Color::Rgb(40, 40, 60))
-            .add_modifier(Modifier::BOLD),
-    );
+    .header(hdr(&[
+        ("Status", false),
+        ("Nome", false),
+        ("Dia", true),
+        ("Valor", true),
+        ("Conta", false),
+        ("Categoria", false),
+    ]))
+    .block(panel_block(&title))
+    .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
 
     let sel = if app.fixed.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
@@ -1982,7 +2138,7 @@ fn draw_fixed(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
-    let visible = area.height.saturating_sub(3) as usize;
+    let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
     }
@@ -2009,24 +2165,28 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         format!("Ativos · {tot_txt}")
     };
     if app.assets.is_empty() {
-        let p = Paragraph::new("Nenhum ativo cadastrado — tecle a para adicionar (ações, cripto, ETF...).")
-            .block(Block::default().borders(Borders::ALL).title(title));
+        let p = Paragraph::new(Span::styled(
+            "Nenhum ativo — tecle a para adicionar (ações, cripto, ETF...).",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block(&title));
         f.render_widget(p, area);
         return;
     }
-    let header = Row::new(vec!["Ativo", "Tipo", "Qtd", "Preço", "Valor"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let rows: Vec<Row> = app
         .assets
         .iter()
         .map(|a| {
+            let muted = Style::default().fg(MUTED);
             Row::new(vec![
-                Cell::from(a.name.clone()),
-                Cell::from(a.kind.clone()),
-                Cell::from(trim_float(a.quantity)),
-                Cell::from(format!("{} {:.2}", a.currency, a.price)),
-                Cell::from(format!("{} {:.2}", a.currency, a.quantity * a.price))
-                    .style(Style::default().fg(Color::Green)),
+                Cell::from(Span::styled(a.name.clone(), Style::default().fg(TEXT).add_modifier(Modifier::BOLD))),
+                Cell::from(Span::styled(a.kind.clone(), muted)),
+                cell_r(trim_float(a.quantity), muted),
+                cell_r(format!("{} {:.2}", a.currency, a.price), muted),
+                cell_r(
+                    format!("{} {:.2}", a.currency, a.quantity * a.price),
+                    Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+                ),
             ])
         })
         .collect();
@@ -2037,12 +2197,18 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
             Constraint::Length(11),
             Constraint::Length(14),
             Constraint::Length(14),
-            Constraint::Length(14),
+            Constraint::Length(16),
         ],
     )
-    .header(header)
-    .block(Block::default().borders(Borders::ALL).title(title))
-    .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+    .header(hdr(&[
+        ("Ativo", false),
+        ("Tipo", false),
+        ("Qtd", true),
+        ("Preço", true),
+        ("Valor", true),
+    ]))
+    .block(panel_block(&title))
+    .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
     let sel = if app.assets.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
     *st.offset_mut() = app.offset;
@@ -2050,7 +2216,7 @@ fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
 }
 
 fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
-    let visible = area.height.saturating_sub(3) as usize;
+    let visible = area.height.saturating_sub(4) as usize;
     if app.sel < app.offset {
         app.offset = app.sel;
     }
@@ -2069,28 +2235,41 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
         let (qty, cost, avg_cpb) = profile_summary(&app.prof_lines);
         let avg_brl = avg_cpb / 100.0;
         let mut sum_lines: Vec<Line> = vec![Line::from(vec![
-            Span::styled("Sats  ", Style::default().fg(Color::Gray)),
-            Span::styled(fmt_int(qty), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-            Span::raw("   "),
-            Span::styled("Custo  ", Style::default().fg(Color::Gray)),
-            Span::styled(db::fmt_brl(cost), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-            Span::raw("   "),
-            Span::styled("Média  ", Style::default().fg(Color::Gray)),
+            Span::styled("Sats  ", Style::default().fg(MUTED)),
             Span::styled(
-                db::fmt_brl(avg_cpb.round() as i64),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                fmt_int(qty),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("     "),
+            Span::styled("Custo  ", Style::default().fg(MUTED)),
+            Span::styled(
+                db::fmt_brl(cost),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("     "),
+            Span::styled("Média  ", Style::default().fg(MUTED)),
+            Span::styled(
+                format!("{}/BTC", db::fmt_brl(avg_cpb.round() as i64)),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
             ),
         ])];
         if let Some(pr) = price {
-            let pct = if avg_brl > 0.0 { (pr / avg_brl - 1.0) * 100.0 } else { 0.0 };
+            let pct = if avg_brl > 0.0 {
+                (pr / avg_brl - 1.0) * 100.0
+            } else {
+                0.0
+            };
             let value_brl = qty as f64 / 1e8 * pr;
             let result = value_brl - cost as f64 / 100.0;
-            let color = if pct >= 0.0 { Color::Green } else { Color::Red };
+            let color = if pct >= 0.0 { GREEN } else { RED };
             sum_lines.push(Line::from(vec![
-                Span::styled("Atual  ", Style::default().fg(Color::Gray)),
-                Span::styled(db::fmt_brl((pr * 100.0).round() as i64), Style::default().fg(Color::White)),
-                Span::raw("   "),
-                Span::styled("Resultado  ", Style::default().fg(Color::Gray)),
+                Span::styled("Atual  ", Style::default().fg(MUTED)),
+                Span::styled(
+                    format!("{}/BTC", db::fmt_brl((pr * 100.0).round() as i64)),
+                    Style::default().fg(TEXT),
+                ),
+                Span::raw("     "),
+                Span::styled("Resultado  ", Style::default().fg(MUTED)),
                 Span::styled(
                     format!("{pct:+.1}%  (R$ {result:+.2})"),
                     Style::default().fg(color).add_modifier(Modifier::BOLD),
@@ -2098,32 +2277,35 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
             ]));
         } else {
             sum_lines.push(Line::from(Span::styled(
-                "(sem preço do BTC — use: satofre price AAAA-MM-DD valor)",
-                Style::default().fg(Color::DarkGray),
+                "sem preço do BTC — use: satofre price AAAA-MM-DD valor",
+                Style::default().fg(DIM),
             )));
         }
         let chunks = Layout::vertical([Constraint::Length(4), Constraint::Min(3)]).split(area);
-        let head = Paragraph::new(sum_lines).block(Block::default().borders(Borders::ALL).title(format!("Perfil: {pname}")));
-        f.render_widget(head, chunks[0]);
+        let head_block = panel_block(&format!("perfil · {pname}"));
+        let head_inner = head_block.inner(chunks[0]);
+        f.render_widget(head_block, chunks[0]);
+        f.render_widget(Paragraph::new(sum_lines), head_inner);
 
         if app.prof_lines.is_empty() {
-            let p = Paragraph::new("Sem linhas — tecle a para adicionar uma compra, venda ou posição inicial.")
-                .block(Block::default().borders(Borders::ALL).title("Linhas"));
+            let p = Paragraph::new(Span::styled(
+                "Sem linhas — tecle a para adicionar uma compra, venda ou posição inicial.",
+                Style::default().fg(MUTED),
+            ))
+            .block(panel_block("linhas"));
             f.render_widget(p, chunks[1]);
             return;
         }
-        let header = Row::new(vec!["Data", "Tipo", "Sats", "Valor (R$)", "Comentário"])
-            .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
         let rows: Vec<Row> = app
             .prof_lines
             .iter()
             .map(|l| {
                 Row::new(vec![
-                    Cell::from(l.date.clone()),
-                    Cell::from(line_kind_label(&l.kind)),
-                    Cell::from(fmt_int(l.quantity)).style(Style::default().fg(Color::Yellow)),
-                    Cell::from(db::fmt_brl(l.amount)),
-                    Cell::from(l.comment.clone()),
+                    Cell::from(Span::styled(l.date.clone(), Style::default().fg(MUTED))),
+                    Cell::from(Span::styled(line_kind_label(&l.kind), Style::default().fg(MUTED))),
+                    cell_r(fmt_int(l.quantity), Style::default().fg(ACCENT)),
+                    cell_r(db::fmt_brl(l.amount), Style::default().fg(TEXT)),
+                    Cell::from(Span::styled(l.comment.clone(), Style::default().fg(MUTED))),
                 ])
             })
             .collect();
@@ -2132,14 +2314,20 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
             [
                 Constraint::Length(11),
                 Constraint::Length(15),
-                Constraint::Length(13),
+                Constraint::Length(12),
                 Constraint::Length(14),
                 Constraint::Min(16),
             ],
         )
-        .header(header)
-        .block(Block::default().borders(Borders::ALL).title(format!("Linhas ({})", app.prof_lines.len())))
-        .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+        .header(hdr(&[
+            ("Data", false),
+            ("Tipo", false),
+            ("Sats", true),
+            ("Valor (R$)", true),
+            ("Comentário", false),
+        ]))
+        .block(panel_block(&format!("linhas ({})", app.prof_lines.len())))
+        .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
         let sel = if app.prof_lines.is_empty() { None } else { Some(app.sel) };
         let mut st = TableState::default().with_selected(sel);
         *st.offset_mut() = app.offset;
@@ -2148,13 +2336,14 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
     }
 
     if app.profiles.is_empty() {
-        let p = Paragraph::new("Nenhum perfil — tecle a para criar (ex.: Bitcoin) e cadastrar suas compras.")
-            .block(Block::default().borders(Borders::ALL).title("Preço Médio"));
+        let p = Paragraph::new(Span::styled(
+            "Nenhum perfil — tecle a para criar (ex.: Bitcoin) e cadastrar suas compras.",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("Preço Médio"));
         f.render_widget(p, area);
         return;
     }
-    let header = Row::new(vec!["Perfil", "Sats", "Custo", "Média", "Atual", "Resultado"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
     let mut rows = Vec::new();
     for p in &app.profiles {
         let lines = db::profile_lines(app.conn, p.id).unwrap_or_default();
@@ -2166,61 +2355,254 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
                 (
                     db::fmt_brl((pr * 100.0).round() as i64),
                     format!("{pct:+.1}%"),
-                    if pct >= 0.0 { Color::Green } else { Color::Red },
+                    if pct >= 0.0 { GREEN } else { RED },
                 )
             }
-            _ => ("—".to_string(), "—".to_string(), Color::DarkGray),
+            _ => ("—".to_string(), "—".to_string(), DIM),
         };
         rows.push(Row::new(vec![
-            Cell::from(p.name.clone()),
-            Cell::from(fmt_int(qty)),
-            Cell::from(db::fmt_brl(cost)),
-            Cell::from(db::fmt_brl(avg_cpb.round() as i64)),
-            Cell::from(atual),
-            Cell::from(res).style(Style::default().fg(color)),
+            Cell::from(Span::styled(
+                p.name.clone(),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            )),
+            cell_r(fmt_int(qty), Style::default().fg(ACCENT)),
+            cell_r(db::fmt_brl(cost), Style::default().fg(TEXT)),
+            cell_r(db::fmt_brl(avg_cpb.round() as i64), Style::default().fg(MUTED)),
+            cell_r(atual, Style::default().fg(MUTED)),
+            cell_r(res, Style::default().fg(color).add_modifier(Modifier::BOLD)),
         ]));
     }
     let table = Table::new(
         rows,
         [
             Constraint::Min(16),
-            Constraint::Length(13),
+            Constraint::Length(12),
             Constraint::Length(14),
             Constraint::Length(14),
             Constraint::Length(14),
             Constraint::Length(10),
         ],
     )
-    .header(header)
-    .block(Block::default().borders(Borders::ALL).title(format!("Preço Médio ({})", app.profiles.len())))
-    .row_highlight_style(Style::default().bg(Color::Rgb(40, 40, 60)).add_modifier(Modifier::BOLD));
+    .header(hdr(&[
+        ("Perfil", false),
+        ("Sats", true),
+        ("Custo", true),
+        ("Média", true),
+        ("Atual", true),
+        ("Resultado", true),
+    ]))
+    .block(panel_block(&format!("Preço Médio · {}", app.profiles.len())))
+    .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
     let sel = if app.profiles.is_empty() { None } else { Some(app.sel) };
     let mut st = TableState::default().with_selected(sel);
     *st.offset_mut() = app.offset;
     f.render_stateful_widget(table, area, &mut st);
 }
 
-fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
-    let shown = if is_text && focused {
-        format!("{value}_")
+fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
+    let t = report::totals_now(app.conn);
+    let price = t.price.unwrap_or(0.0);
+    let mr = report::month_report(app.conn, &app.report_month).unwrap_or(report::MonthReport {
+        month: app.report_month.clone(),
+        income_cents: 0,
+        expense_cents: 0,
+        btc_in_sats: 0,
+        btc_out_sats: 0,
+        by_category: vec![],
+    });
+    let ath = report::ath_and_max(app.conn).ok();
+    let series = report::monthly_series(app.conn, &app.report_month, 12).unwrap_or_default();
+
+    let chunks = Layout::vertical([Constraint::Length(9), Constraint::Min(3)]).split(area);
+
+    let btc_brl = (t.btc_sats as f64 / 1e8 * price * 100.0).round() as i64;
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled("Patrimônio hoje  ", Style::default().fg(MUTED)),
+        Span::styled(
+            db::fmt_brl(t.total_brl_cents),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  ≈  "),
+        Span::styled(
+            format!("{} sats", fmt_int(t.total_sats)),
+            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  contas ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(TEXT)),
+        Span::styled(" · BTC ", Style::default().fg(DIM)),
+        Span::styled(
+            format!("{} sats ({})", fmt_int(t.btc_sats), db::fmt_brl(btc_brl)),
+            Style::default().fg(TEXT),
+        ),
+        Span::styled(" · ativos ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(TEXT)),
+        Span::styled(
+            format!("   BTC = R$ {:.2}", price),
+            Style::default().fg(DIM),
+        ),
+    ]));
+    if let Some(a) = &ath {
+        let color = if a.decline_pct >= 0.0 { GREEN } else { RED };
+        lines.push(Line::from(vec![
+            Span::styled("Máxima histórica  ", Style::default().fg(MUTED)),
+            Span::styled(
+                db::fmt_brl(a.ath_cents),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" em {}", a.ath_date), Style::default().fg(DIM)),
+            Span::raw("  ·  hoje "),
+            Span::styled(
+                format!("{:+.1}%", a.decline_pct),
+                Style::default().fg(color).add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        let scolor = if a.stack_decline_pct >= 0.0 { GREEN } else { RED };
+        lines.push(Line::from(vec![
+            Span::styled("Stack máximo      ", Style::default().fg(MUTED)),
+            Span::styled(
+                format!("{} sats", fmt_int(a.max_stack)),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" em {}", a.max_stack_date), Style::default().fg(DIM)),
+            Span::raw("  ·  hoje "),
+            Span::styled(
+                format!("{:+.1}%", a.stack_decline_pct),
+                Style::default().fg(scolor).add_modifier(Modifier::BOLD),
+            ),
+        ]));
     } else {
-        value.to_string()
-    };
-    let style = if focused {
-        Style::default().fg(Color::Black).bg(Color::Yellow)
+        lines.push(Line::from(Span::styled(
+            "sem dados suficientes para máxima/stack",
+            Style::default().fg(DIM),
+        )));
+    }
+    let sobra = mr.income_cents - mr.expense_cents;
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(format!("Mês {}   ", mr.month), Style::default().fg(MUTED)),
+        Span::styled("Receitas ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(mr.income_cents), Style::default().fg(GREEN)),
+        Span::styled(" · Despesas ", Style::default().fg(DIM)),
+        Span::styled(db::fmt_brl(mr.expense_cents), Style::default().fg(RED)),
+        Span::styled(" · Sobra ", Style::default().fg(DIM)),
+        Span::styled(
+            db::fmt_brl(sobra),
+            Style::default()
+                .fg(if sobra >= 0 { GREEN } else { RED })
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("BTC no mês       ", Style::default().fg(MUTED)),
+        Span::styled(
+            format!("+{} sats recebidos", fmt_int(mr.btc_in_sats)),
+            Style::default().fg(GREEN),
+        ),
+        Span::styled(" · ", Style::default().fg(DIM)),
+        Span::styled(
+            format!("-{} sats enviados", fmt_int(mr.btc_out_sats)),
+            Style::default().fg(RED),
+        ),
+    ]));
+    if !t.assets_missing_fx.is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "sem câmbio para {} — use: satofre fx {} <brl>",
+                t.assets_missing_fx.join(", "),
+                t.assets_missing_fx[0]
+            ),
+            Style::default().fg(ACCENT),
+        )));
+    }
+
+    let head_block = panel_block(&format!(
+        "Relatórios · {} · [ ] muda o mês",
+        app.report_month
+    ));
+    let head_inner = head_block.inner(chunks[0]);
+    f.render_widget(head_block, chunks[0]);
+    f.render_widget(Paragraph::new(lines), head_inner);
+
+    let cols =
+        Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).split(chunks[1]);
+
+    if mr.by_category.is_empty() {
+        let p = Paragraph::new(Span::styled(
+            "Sem despesas neste mês.",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("Despesas por categoria"));
+        f.render_widget(p, cols[0]);
     } else {
-        Style::default().fg(Color::White)
-    };
-    Span::styled(format!(" {shown:<28}"), style)
+        let total = mr.expense_cents.max(1);
+        let rows: Vec<Row> = mr
+            .by_category
+            .iter()
+            .map(|(c, v)| {
+                Row::new(vec![
+                    Cell::from(Span::styled(trunc(c, 18), Style::default().fg(TEXT))),
+                    cell_r(db::fmt_brl(*v), Style::default().fg(RED)),
+                    cell_r(
+                        format!("{:.0}%", *v as f64 / total as f64 * 100.0),
+                        Style::default().fg(MUTED),
+                    ),
+                ])
+            })
+            .collect();
+        let table = Table::new(
+            rows,
+            [
+                Constraint::Min(14),
+                Constraint::Length(14),
+                Constraint::Length(5),
+            ],
+        )
+        .header(hdr(&[("Categoria", false), ("Valor", true), ("%", true)]))
+        .block(panel_block("Despesas por categoria"));
+        f.render_widget(table, cols[0]);
+    }
+
+    let rows: Vec<Row> = series
+        .iter()
+        .map(|r| {
+            Row::new(vec![
+                Cell::from(Span::styled(r.month.clone(), Style::default().fg(MUTED))),
+                cell_r(db::fmt_brl(r.value_cents), Style::default().fg(TEXT)),
+                cell_r(fmt_int(r.btc_sats), Style::default().fg(ACCENT)),
+            ])
+        })
+        .collect();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(9),
+            Constraint::Length(18),
+            Constraint::Length(14),
+        ],
+    )
+    .header(hdr(&[
+        ("Mês", false),
+        ("Patrimônio (R$)", true),
+        ("Sats", true),
+    ]))
+    .block(panel_block("Evolução mensal · 12 meses"));
+    f.render_widget(table, cols[1]);
 }
 
 fn draw_tx_form(f: &mut Frame, app: &App, fm: &TxForm) {
     let active = fm.active();
     let height = active.len() as u16 + 6;
-    let area = centered_rect(f.area(), 66, height);
+    let area = centered_rect(f.area(), 68, height);
     f.render_widget(Clear, area);
-    let title = if fm.editing_id.is_some() { "Editar transação" } else { "Nova transação" };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let title = if fm.editing_id.is_some() {
+        "Editar transação"
+    } else {
+        "Nova transação"
+    };
+    let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -2228,7 +2610,7 @@ fn draw_tx_form(f: &mut Frame, app: &App, fm: &TxForm) {
     let mut lines: Vec<Line> = Vec::new();
     for field in active {
         let is_f = field == focused;
-        let label = Span::styled(format!("{:<15}", field.label()), Style::default().fg(Color::Gray));
+        let label = label_span(field.label(), is_f);
         let value_span = match field {
             Field::Date => input_span(&fm.date, is_f, true),
             Field::Description => input_span(&fm.description, is_f, true),
@@ -2263,31 +2645,31 @@ fn draw_tx_form(f: &mut Frame, app: &App, fm: &TxForm) {
     if let Some(err) = &fm.error {
         lines.push(Line::from(Span::styled(
             format!("! {err}"),
-            Style::default().fg(Color::Red),
+            Style::default().fg(RED),
         )));
     } else {
         lines.push(Line::from(""));
     }
     lines.push(Line::from(Span::styled(
-        "Tab/↑↓: campo · ←→: opção · Ctrl+U: limpar · Enter: salvar · Esc: cancelar",
-        Style::default().fg(Color::DarkGray),
+        "Tab/↑↓ campo · ←→ opção · Ctrl+U limpar · Enter salvar · Esc cancelar",
+        Style::default().fg(DIM),
     )));
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_acc_form(f: &mut Frame, fm: &AccForm) {
-    let area = centered_rect(f.area(), 56, 9);
+    let area = centered_rect(f.area(), 58, 9);
     f.render_widget(Clear, area);
-    let block = Block::default().borders(Borders::ALL).title("Nova conta");
+    let block = panel_block("Nova conta");
     let inner = block.inner(area);
     f.render_widget(block, area);
     let mut lines = vec![
         Line::from(vec![
-            Span::styled(format!("{:<12}", "Nome"), Style::default().fg(Color::Gray)),
+            label_span("Nome", fm.focus == 0),
             input_span(&fm.name, fm.focus == 0, true),
         ]),
         Line::from(vec![
-            Span::styled(format!("{:<12}", "Tipo"), Style::default().fg(Color::Gray)),
+            label_span("Tipo", fm.focus == 1),
             input_span(
                 &format!("‹ {} ›", if fm.kind_btc { "Bitcoin (btc)" } else { "Fiat" }),
                 fm.focus == 1,
@@ -2295,7 +2677,7 @@ fn draw_acc_form(f: &mut Frame, fm: &AccForm) {
             ),
         ]),
         Line::from(vec![
-            Span::styled(format!("{:<12}", "Moeda"), Style::default().fg(Color::Gray)),
+            label_span("Moeda", fm.focus == 2),
             if fm.kind_btc {
                 input_span("(BTC)", false, false)
             } else {
@@ -2304,16 +2686,23 @@ fn draw_acc_form(f: &mut Frame, fm: &AccForm) {
         ]),
     ];
     if let Some(err) = &fm.error {
-        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
-    let area = centered_rect(f.area(), 62, 12);
+    let area = centered_rect(f.area(), 64, 12);
     f.render_widget(Clear, area);
-    let title = if fm.editing_id.is_some() { "Editar despesa fixa" } else { "Nova despesa fixa" };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let title = if fm.editing_id.is_some() {
+        "Editar despesa fixa"
+    } else {
+        "Nova despesa fixa"
+    };
+    let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -2336,22 +2725,26 @@ fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
             4 => input_span(&fm.category, is_f, true),
             _ => input_span(if fm.enabled { "[x] Sim" } else { "[ ] Não" }, is_f, false),
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
-            value,
-        ]));
+        lines.push(Line::from(vec![label_span(lab, is_f), value]));
     }
     if let Some(err) = &fm.error {
-        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
-    let area = centered_rect(f.area(), 62, 11);
+    let area = centered_rect(f.area(), 64, 11);
     f.render_widget(Clear, area);
-    let title = if fm.editing_id.is_some() { "Editar ativo" } else { "Novo ativo" };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let title = if fm.editing_id.is_some() {
+        "Editar ativo"
+    } else {
+        "Novo ativo"
+    };
+    let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let labels = ["Nome", "Tipo", "Quantidade", "Preço", "Moeda"];
@@ -2369,39 +2762,50 @@ fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
             3 => input_span(&fm.price, is_f, true),
             _ => input_span(&fm.currency, is_f, true),
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
-            value,
-        ]));
+        lines.push(Line::from(vec![label_span(lab, is_f), value]));
     }
     if let Some(err) = &fm.error {
-        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_profile_form(f: &mut Frame, fm: &ProfileForm) {
-    let area = centered_rect(f.area(), 50, 7);
+    let area = centered_rect(f.area(), 52, 7);
     f.render_widget(Clear, area);
-    let title = if fm.editing_id.is_some() { "Renomear perfil" } else { "Novo perfil de preço médio" };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let title = if fm.editing_id.is_some() {
+        "Renomear perfil"
+    } else {
+        "Novo perfil de preço médio"
+    };
+    let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let mut lines = vec![Line::from(vec![
-        Span::styled(format!("{:<10}", "Nome"), Style::default().fg(Color::Gray)),
+        label_span("Nome", true),
         input_span(&fm.name, true, true),
     ])];
     if let Some(err) = &fm.error {
-        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
 
 fn draw_line_form(f: &mut Frame, fm: &LineForm) {
-    let area = centered_rect(f.area(), 64, 11);
+    let area = centered_rect(f.area(), 66, 11);
     f.render_widget(Clear, area);
-    let title = if fm.editing_id.is_some() { "Editar linha do perfil" } else { "Nova linha do perfil" };
-    let block = Block::default().borders(Borders::ALL).title(title);
+    let title = if fm.editing_id.is_some() {
+        "Editar linha do perfil"
+    } else {
+        "Nova linha do perfil"
+    };
+    let block = panel_block(title);
     let inner = block.inner(area);
     f.render_widget(block, area);
     let labels = ["Data", "Tipo", "Sats", "Valor (R$)", "Comentário"];
@@ -2410,208 +2814,22 @@ fn draw_line_form(f: &mut Frame, fm: &LineForm) {
         let is_f = fm.focus == i;
         let value = match i {
             0 => input_span(&fm.date, is_f, true),
-            1 => input_span(&format!("‹ {} ›", line_kind_label(LINE_KIND_IDS[fm.kind_idx.min(2)])), is_f, false),
+            1 => input_span(
+                &format!("‹ {} ›", line_kind_label(LINE_KIND_IDS[fm.kind_idx.min(2)])),
+                is_f,
+                false,
+            ),
             2 => input_span(&fm.quantity, is_f, true),
             3 => input_span(&fm.amount, is_f, true),
             _ => input_span(&fm.comment, is_f, true),
         };
-        lines.push(Line::from(vec![
-            Span::styled(format!("{:<12}", lab), Style::default().fg(Color::Gray)),
-            value,
-        ]));
+        lines.push(Line::from(vec![label_span(lab, is_f), value]));
     }
     if let Some(err) = &fm.error {
-        lines.push(Line::from(Span::styled(format!("! {err}"), Style::default().fg(Color::Red))));
-    }
-    f.render_widget(Paragraph::new(lines), inner);
-}
-
-fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
-    let t = report::totals_now(app.conn);
-    let price = t.price.unwrap_or(0.0);
-    let mr = report::month_report(app.conn, &app.report_month).unwrap_or(report::MonthReport {
-        month: app.report_month.clone(),
-        income_cents: 0,
-        expense_cents: 0,
-        btc_in_sats: 0,
-        btc_out_sats: 0,
-        by_category: vec![],
-    });
-    let ath = report::ath_and_max(app.conn).ok();
-    let series = report::monthly_series(app.conn, &app.report_month, 12).unwrap_or_default();
-
-    let chunks = Layout::vertical([Constraint::Length(8), Constraint::Min(4)]).split(area);
-
-    let btc_brl = (t.btc_sats as f64 / 1e8 * price * 100.0).round() as i64;
-    let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled("Patrimônio hoje  ", Style::default().fg(Color::Gray)),
-        Span::styled(
-            db::fmt_brl(t.total_brl_cents),
-            Style::default().fg(Color::Green).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  ≈  "),
-        Span::styled(
-            format!("{} sats", fmt_int(t.total_sats)),
-            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("  contas ", Style::default().fg(Color::DarkGray)),
-        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(Color::White)),
-        Span::styled(" · BTC ", Style::default().fg(Color::DarkGray)),
-        Span::styled(
-            format!("{} sats ({})", fmt_int(t.btc_sats), db::fmt_brl(btc_brl)),
-            Style::default().fg(Color::White),
-        ),
-        Span::styled(" · ativos ", Style::default().fg(Color::DarkGray)),
-        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(Color::White)),
-        Span::styled(
-            format!("   BTC = R$ {:.2}", price),
-            Style::default().fg(Color::DarkGray),
-        ),
-    ]));
-    if let Some(a) = &ath {
-        let color = if a.decline_pct >= 0.0 { Color::Green } else { Color::Red };
-        lines.push(Line::from(vec![
-            Span::styled("Máxima histórica ", Style::default().fg(Color::Gray)),
-            Span::styled(
-                db::fmt_brl(a.ath_cents),
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(" em {}", a.ath_date),
-                Style::default().fg(Color::DarkGray),
-            ),
-            Span::raw("  ·  hoje "),
-            Span::styled(
-                format!("{:+.1}%", a.decline_pct),
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
-            ),
-        ]));
-        let scolor = if a.stack_decline_pct >= 0.0 { Color::Green } else { Color::Red };
-        lines.push(Line::from(vec![
-            Span::styled("Stack máximo     ", Style::default().fg(Color::Gray)),
-            Span::styled(
-                format!("{} sats", fmt_int(a.max_stack)),
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(
-                format!(" em {}", a.max_stack_date),
-                Style::default().fg(Color::DarkGray),
-            ),
-            Span::raw("  ·  hoje "),
-            Span::styled(
-                format!("{:+.1}%", a.stack_decline_pct),
-                Style::default().fg(scolor).add_modifier(Modifier::BOLD),
-            ),
-        ]));
-    } else {
-        lines.push(Line::from("(sem dados suficientes para máxima/stack)"));
-    }
-    let sobra = mr.income_cents - mr.expense_cents;
-    lines.push(Line::from(vec![
-        Span::styled(format!("Mês {}  ", mr.month), Style::default().fg(Color::Gray)),
-        Span::styled("Receitas ", Style::default().fg(Color::DarkGray)),
-        Span::styled(db::fmt_brl(mr.income_cents), Style::default().fg(Color::Green)),
-        Span::styled(" · Despesas ", Style::default().fg(Color::DarkGray)),
-        Span::styled(db::fmt_brl(mr.expense_cents), Style::default().fg(Color::Red)),
-        Span::styled(" · Sobra ", Style::default().fg(Color::DarkGray)),
-        Span::styled(
-            db::fmt_brl(sobra),
-            Style::default()
-                .fg(if sobra >= 0 { Color::Green } else { Color::Red })
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("BTC no mês       ", Style::default().fg(Color::Gray)),
-        Span::styled(
-            format!("+{} sats recebidos", fmt_int(mr.btc_in_sats)),
-            Style::default().fg(Color::Green),
-        ),
-        Span::styled(" · ", Style::default().fg(Color::DarkGray)),
-        Span::styled(
-            format!("-{} sats enviados", fmt_int(mr.btc_out_sats)),
-            Style::default().fg(Color::Red),
-        ),
-    ]));
-    if !t.assets_missing_fx.is_empty() {
         lines.push(Line::from(Span::styled(
-            format!(
-                "sem câmbio para {} — use: satofre fx {} <brl>",
-                t.assets_missing_fx.join(", "),
-                t.assets_missing_fx[0]
-            ),
-            Style::default().fg(Color::Yellow),
+            format!("! {err}"),
+            Style::default().fg(RED),
         )));
     }
-
-    let head = Paragraph::new(lines).block(
-        Block::default()
-            .borders(Borders::ALL)
-            .title(format!("Relatórios · {} · [ ] muda o mês", app.report_month)),
-    );
-    f.render_widget(head, chunks[0]);
-
-    let cols = Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).split(chunks[1]);
-
-    // despesas por categoria
-    if mr.by_category.is_empty() {
-        let p = Paragraph::new("Sem despesas neste mês.")
-            .block(Block::default().borders(Borders::ALL).title("Despesas por categoria"))
-            .style(Style::default().fg(Color::DarkGray));
-        f.render_widget(p, cols[0]);
-    } else {
-        let total = mr.expense_cents.max(1);
-        let header = Row::new(vec!["Categoria", "Valor", "%"])
-            .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-        let rows: Vec<Row> = mr
-            .by_category
-            .iter()
-            .map(|(c, v)| {
-                Row::new(vec![
-                    Cell::from(trunc(c, 18)),
-                    Cell::from(db::fmt_brl(*v)).style(Style::default().fg(Color::Red)),
-                    Cell::from(format!("{:.0}%", *v as f64 / total as f64 * 100.0)),
-                ])
-            })
-            .collect();
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Min(14),
-                Constraint::Length(14),
-                Constraint::Length(5),
-            ],
-        )
-        .header(header)
-        .block(Block::default().borders(Borders::ALL).title("Despesas por categoria"));
-        f.render_widget(table, cols[0]);
-    }
-
-    // evolução mensal
-    let header = Row::new(vec!["Mês", "Patrimônio (R$)", "Sats"])
-        .style(Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD));
-    let rows: Vec<Row> = series
-        .iter()
-        .map(|r| {
-            Row::new(vec![
-                Cell::from(r.month.clone()),
-                Cell::from(db::fmt_brl(r.value_cents)),
-                Cell::from(fmt_int(r.btc_sats)).style(Style::default().fg(Color::Yellow)),
-            ])
-        })
-        .collect();
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(9),
-            Constraint::Length(18),
-            Constraint::Length(14),
-        ],
-    )
-    .header(header)
-    .block(Block::default().borders(Borders::ALL).title("Evolução mensal (12 meses)"));
-    f.render_widget(table, cols[1]);
+    f.render_widget(Paragraph::new(lines), inner);
 }
