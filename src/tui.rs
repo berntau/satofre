@@ -2607,12 +2607,17 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
         expense_cents: 0,
         btc_in_sats: 0,
         btc_out_sats: 0,
+        btc_bought_sats: 0,
+        btc_sold_sats: 0,
+        btc_asset_sats: 0,
+        btc_net_change_sats: 0,
+        btc_other_sats: 0,
         by_category: vec![],
     });
     let ath = report::ath_and_max(app.conn).ok();
     let series = report::monthly_series(app.conn, &app.report_month, 12).unwrap_or_default();
 
-    let chunks = Layout::vertical([Constraint::Length(10), Constraint::Min(3)]).split(area);
+    let chunks = Layout::vertical([Constraint::Length(12), Constraint::Min(3)]).split(area);
 
     let btc_brl = (t.btc_sats as f64 / 1e8 * price * 100.0).round() as i64;
     let mut lines: Vec<Line> = Vec::new();
@@ -2734,6 +2739,53 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
             Style::default().fg(DIM),
         ),
     ]));
+    // stack no mês: variação total e composição
+    lines.push(Line::from(vec![
+        Span::styled("Stack no mês     ", Style::default().fg(MUTED)),
+        Span::styled(
+            format!(
+                "{}{} sats",
+                if mr.btc_net_change_sats >= 0 { "+" } else { "" },
+                fmt_int(mr.btc_net_change_sats)
+            ),
+            Style::default()
+                .fg(if mr.btc_net_change_sats >= 0 { GREEN } else { RED })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("   (stack atual: {} sats)", fmt_int(t.btc_sats)),
+            Style::default().fg(DIM),
+        ),
+    ]));
+    let mut comp: Vec<String> = Vec::new();
+    if mr.btc_bought_sats > 0 {
+        comp.push(format!("compras +{}", fmt_int(mr.btc_bought_sats)));
+    }
+    if mr.btc_sold_sats > 0 {
+        comp.push(format!("vendas -{}", fmt_int(mr.btc_sold_sats)));
+    }
+    if mr.btc_in_sats > 0 {
+        comp.push(format!("rendimentos +{}", fmt_int(mr.btc_in_sats)));
+    }
+    if mr.btc_out_sats > 0 {
+        comp.push(format!("custos -{}", fmt_int(mr.btc_out_sats)));
+    }
+    if mr.btc_asset_sats > 0 {
+        comp.push(format!("ativos -{}", fmt_int(mr.btc_asset_sats)));
+    }
+    if mr.btc_other_sats != 0 {
+        comp.push(format!(
+            "transf./saldos {}{}",
+            if mr.btc_other_sats >= 0 { "+" } else { "" },
+            fmt_int(mr.btc_other_sats)
+        ));
+    }
+    if !comp.is_empty() {
+        lines.push(Line::from(vec![
+            Span::styled("  composição     ", Style::default().fg(DIM)),
+            Span::styled(comp.join(" · "), Style::default().fg(MUTED)),
+        ]));
+    }
     if !t.assets_missing_fx.is_empty() {
         lines.push(Line::from(Span::styled(
             format!(

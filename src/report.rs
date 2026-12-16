@@ -281,12 +281,17 @@ pub struct MonthReport {
     pub expense_cents: i64,
     pub btc_in_sats: i64,
     pub btc_out_sats: i64,
+    pub btc_bought_sats: i64,
+    pub btc_sold_sats: i64,
+    pub btc_asset_sats: i64,
+    pub btc_net_change_sats: i64,
+    pub btc_other_sats: i64,
     pub by_category: Vec<(String, i64)>,
 }
 
 pub fn month_report(conn: &Connection, month: &str) -> Result<MonthReport> {
     let mut stmt = conn.prepare(
-        "SELECT t.amount, a.kind, a.currency, COALESCE(c.name, '(sem categoria)'), t.excluded
+        "SELECT t.amount, a.kind, a.currency, COALESCE(c.name, '(sem categoria)'), t.excluded, t.pair_id
          FROM transactions t
          JOIN accounts a ON a.id = t.account_id
          LEFT JOIN categories c ON c.id = t.category_id
@@ -294,38 +299,73 @@ pub fn month_report(conn: &Connection, month: &str) -> Result<MonthReport> {
     )?;
     let rows = stmt.query_map([month], |r| {
         Ok((
-            r.get::<_, i64>(0)?,
-            r.get::<_, String>(1)?,
-            r.get::<_, String>(2)?,
-            r.get::<_, String>(3)?,
-            r.get::<_, i64>(4)? != 0,
+            r.get::<_, i64>(0)?,      // amount
+            r.get::<_, String>(1)?,   // kind
+            r.get::<_, String>(2)?,   // currency
+            r.get::<_, String>(3)?,   // category
+            r.get::<_, i64>(4)? != 0, // excluded
+            r.get::<_, Option<i64>>(5)?, // pair_id
         ))
     })?;
+    let all: Vec<(i64, String, String, String, bool, Option<i64>)> =
+        rows.collect::<std::result::Result<Vec<_>, _>>()?;
+
+    // parceiro de cada perna de transferência (para saber se é fiat <-> btc)
+    let mut pair_kinds: HashMap<i64, Vec<String>> = HashMap::new();
+    for (_, kind, _, _, _, pid) in &all {
+        if let Some(p) = pid {
+            pair_kinds.entry(*p).or_default().push(kind.clone());
+        }
+    }
+
     let mut income = 0i64;
     let mut expense = 0i64;
     let mut btc_in = 0i64;
     let mut btc_out = 0i64;
+    let mut btc_bought = 0i64;
+    let mut btc_sold = 0i64;
+    let mut btc_asset = 0i64;
+    let mut btc_net = 0i64;
     let mut cats: HashMap<String, i64> = HashMap::new();
-    for row in rows {
-        let (amount, kind, cur, cat, excluded) = row?;
-        if excluded {
+
+    for (amount, kind, cur, cat, excluded, pid) in &all {
+        if kind == "btc" {
+            btc_net += amount;
+        }
+        if *excluded {
+            // transferências entre contas próprias e compras de ativos
+            if let Some(p) = pid {
+                let kinds = pair_kinds.get(p).cloned().unwrap_or_default();
+                let has_fiat = kinds.iter().any(|k| k == "fiat");
+                if kind == "btc" && has_fiat {
+                    if *amount > 0 {
+                        btc_bought += amount;
+                    } else {
+                        btc_sold += -amount;
+                    }
+                }
+            } else if kind == "btc" && *amount < 0 && cat == "Investimento" {
+                btc_asset += -amount;
+            }
             continue;
         }
         if kind == "btc" {
-            if amount > 0 {
+            if *amount > 0 {
                 btc_in += amount;
             } else {
                 btc_out += -amount;
             }
         } else if cur.eq_ignore_ascii_case("BRL") {
-            if amount > 0 {
+            if *amount > 0 {
                 income += amount;
             } else {
                 expense += -amount;
-                *cats.entry(cat).or_insert(0) += -amount;
+                *cats.entry(cat.clone()).or_insert(0) += -amount;
             }
         }
     }
+    let accounted = btc_in - btc_out + btc_bought - btc_sold - btc_asset;
+    let btc_other = btc_net - accounted;
     let mut by_cat: Vec<(String, i64)> = cats.into_iter().collect();
     by_cat.sort_by(|a, b| b.1.cmp(&a.1));
     Ok(MonthReport {
@@ -334,6 +374,11 @@ pub fn month_report(conn: &Connection, month: &str) -> Result<MonthReport> {
         expense_cents: expense,
         btc_in_sats: btc_in,
         btc_out_sats: btc_out,
+        btc_bought_sats: btc_bought,
+        btc_sold_sats: btc_sold,
+        btc_asset_sats: btc_asset,
+        btc_net_change_sats: btc_net,
+        btc_other_sats: btc_other,
         by_category: by_cat,
     })
 }

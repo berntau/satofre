@@ -689,6 +689,11 @@ fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<String> {
                 "btc_received_brl": m.btc_in_sats as f64 / 1e8 * price,
                 "btc_sent_brl": m.btc_out_sats as f64 / 1e8 * price,
                 "balance_with_btc_brl": balance_all,
+                "btc_bought_sats": m.btc_bought_sats,
+                "btc_sold_sats": m.btc_sold_sats,
+                "btc_asset_purchases_sats": m.btc_asset_sats,
+                "btc_net_change_sats": m.btc_net_change_sats,
+                "btc_other_sats": m.btc_other_sats,
                 "btc_price_brl_used": price,
                 "expenses_by_category": cats,
             })
