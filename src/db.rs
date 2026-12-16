@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 pub fn open(path: &str, password: Option<&str>) -> Result<Connection> {
     let conn = Connection::open(path)?;
+    let _ = conn.busy_timeout(std::time::Duration::from_secs(3));
     if is_encrypted_file(path) {
         let pw = password.ok_or_else(|| anyhow!("banco criptografado — senha necessária"))?;
         conn.execute_batch(&format!("PRAGMA key = '{}';", esc_sql(pw)))?;

@@ -278,7 +278,7 @@ fn main() -> Result<()> {
             println!("backup restaurado em '{db_path}': {summary}");
             print_balance(&conn)?;
         }
-        Cmd::Tui => tui::run(&mut conn)?,
+        Cmd::Tui => tui::run(&mut conn, &db_path, password.clone())?,
         Cmd::Mcp { port } => mcp::serve(&conn, port)?,
     }
     Ok(())

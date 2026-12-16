@@ -1,6 +1,9 @@
 use anyhow::Result;
 use chrono::{Local, Months, NaiveDate};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use crossterm::execute;
 use crossterm::terminal::{
@@ -236,6 +239,12 @@ struct App<'a> {
     f_search: String,
     message: Option<String>,
     hide_values: bool,
+    db_path: String,
+    db_password: Option<String>,
+    mcp_port: u16,
+    mcp_running: bool,
+    mcp_stop: Option<Arc<AtomicBool>>,
+    mcp_handle: Option<JoinHandle<()>>,
 }
 
 impl<'a> App<'a> {
@@ -265,6 +274,12 @@ impl<'a> App<'a> {
             f_search: String::new(),
             message: None,
             hide_values: false,
+            db_path: String::new(),
+            db_password: None,
+            mcp_port: 5200,
+            mcp_running: false,
+            mcp_stop: None,
+            mcp_handle: None,
         };
         a.reload()?;
         Ok(a)
@@ -579,7 +594,38 @@ fn centered_rect(area: Rect, w: u16, h: u16) -> Rect {
     }
 }
 
-pub fn run(conn: &mut Connection) -> Result<()> {
+pub fn toggle_mcp(app: &mut App) {
+    if app.mcp_running {
+        if let Some(stop) = &app.mcp_stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(h) = app.mcp_handle.take() {
+            let _ = h.join();
+        }
+        app.mcp_stop = None;
+        app.mcp_running = false;
+        app.message = Some("MCP desligado".into());
+    } else {
+        match crate::mcp::bind(app.mcp_port) {
+            Ok(server) => {
+                let stop = Arc::new(AtomicBool::new(false));
+                let h = crate::mcp::spawn(
+                    server,
+                    app.db_path.clone(),
+                    app.db_password.clone(),
+                    stop.clone(),
+                );
+                app.mcp_stop = Some(stop);
+                app.mcp_handle = Some(h);
+                app.mcp_running = true;
+                app.message = Some(format!("MCP ligado em http://127.0.0.1:{}/mcp", app.mcp_port));
+            }
+            Err(e) => app.message = Some(format!("MCP: {e}")),
+        }
+    }
+}
+
+pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen, SetTitle("satofre"))?;
@@ -587,7 +633,17 @@ pub fn run(conn: &mut Connection) -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
 
     let mut app = App::new(conn)?;
+    app.db_path = db_path.to_string();
+    app.db_password = db_password;
     let res = event_loop(&mut terminal, &mut app);
+
+    // desliga o MCP ao sair
+    if let Some(stop) = &app.mcp_stop {
+        stop.store(true, Ordering::Relaxed);
+    }
+    if let Some(h) = app.mcp_handle.take() {
+        let _ = h.join();
+    }
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
@@ -619,6 +675,9 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             let mut quit = false;
             match k.code {
                 KeyCode::Char('q') => quit = true,
+                KeyCode::Char('m') => {
+                    toggle_mcp(app);
+                }
                 KeyCode::Char('o') => {
                     app.hide_values = !app.hide_values;
                     app.message = Some(
@@ -1789,6 +1848,17 @@ fn draw(f: &mut Frame, app: &mut App) {
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         ));
     }
+    if app.mcp_running {
+        spans.push(Span::styled(
+            format!("  MCP ● on :{} ", app.mcp_port),
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+        ));
+    } else {
+        spans.push(Span::styled(
+            format!("  MCP ○ off (m) "),
+            Style::default().fg(DIM),
+        ));
+    }
     f.render_widget(Paragraph::new(Line::from(spans)), chunks[0]);
 
     let body = Rect {
@@ -1849,8 +1919,8 @@ fn draw(f: &mut Frame, app: &mut App) {
         }
         Mode::Normal if app.tab == 4 => "a novo perfil · e renomear · d excluir · Enter abrir · q sair",
         Mode::Normal if app.tab == 5 => "[ ] mudar mês · q sair",
-        Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · o ocultar valores · Tab abas · q sair",
-        Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · q sair",
+        Mode::Normal if app.tab == 0 => "n nova conta · a nova transação · o ocultar · m MCP · Tab abas · q sair",
+        Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · m MCP · q sair",
         Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar",
         _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
     };

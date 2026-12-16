@@ -116,6 +116,7 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 | `a` / `e` / `d` / `Esc` | Preço Médio (dentro do perfil) | nova linha · editar · excluir · voltar aos perfis |
 | `[` / `]` | Relatórios | mês anterior / próximo mês |
 | `o` | geral | ocultar / mostrar valores (modo privacidade) |
+| `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no topo) |
 
 No formulário de transação: `Tab`/`↓` próximo campo · `←` `→` alterna opções (tipo, conta,
 excluído) · `Ctrl+U` limpa o campo · `Enter` salva · `Esc` cancela.
@@ -191,10 +192,12 @@ Tecle **`o`** em qualquer aba: todos os saldos e valores monetários viram `•�
 O `satofre` pode expor os dados para uma IA local via **MCP (HTTP JSON-RPC 2.0)**, no mesmo
 esquema do Valt:
 
-```bash
-satofre --db satofre.db mcp            # escuta só em 127.0.0.1:5200 (use --port para mudar)
-# endpoint: http://localhost:5200/mcp
-```
+Pode ser ligado de duas formas:
+
+- **Na TUI:** tecle **`m`** — o topo mostra `MCP ● on :5200` (ou `MCP ○ off (m)`); `m` de novo desliga.
+- **Pela CLI:** `satofre --db satofre.db mcp` (escuta só em 127.0.0.1:5200; `--port` muda a porta).
+
+Endpoint: `http://localhost:5200/mcp`
 
 No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 

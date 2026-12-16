@@ -1,42 +1,78 @@
 use anyhow::{anyhow, Result};
+use std::io::Read;
 use chrono::Local;
 use rusqlite::Connection;
 use serde_json::{json, Value};
-use std::io::Read;
 
 use crate::db;
 use crate::report;
 
 const PROTOCOL: &str = "2025-06-18";
 
-pub fn serve(conn: &Connection, port: u16) -> Result<()> {
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+pub fn bind(port: u16) -> Result<tiny_http::Server> {
     let addr = format!("127.0.0.1:{port}");
-    let server = tiny_http::Server::http(&addr)
-        .map_err(|e| anyhow!("não consegui abrir {addr}: {e}"))?;
-    println!("satofre MCP ouvindo em http://{addr}/mcp  (Ctrl+C para encerrar)");
-    for mut request in server.incoming_requests() {
-        let method = request.method().as_str().to_uppercase();
-        let path = request.url().split('?').next().unwrap_or("").to_string();
-        if method == "POST" && path == "/mcp" {
-            let mut body = String::new();
-            let _ = request.as_reader().read_to_string(&mut body);
-            match handle_message(conn, &body) {
-                Some((code, text)) => {
-                    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
-                    let resp = tiny_http::Response::from_string(text).with_status_code(code).with_header(header);
-                    let _ = request.respond(resp);
-                }
-                None => {
-                    let _ = request.respond(tiny_http::Response::empty(202));
-                }
-            }
-        } else if method == "GET" && path == "/mcp" {
-            let _ = request.respond(tiny_http::Response::from_string("satofre MCP — use POST /mcp (JSON-RPC 2.0)").with_status_code(200));
-        } else {
-            let _ = request.respond(tiny_http::Response::from_string("not found").with_status_code(404));
-        }
+    tiny_http::Server::http(&addr).map_err(|e| anyhow!("não consegui abrir {addr}: {e}"))
+}
+
+pub fn serve(conn: &Connection, port: u16) -> Result<()> {
+    let server = bind(port)?;
+    println!("satofre MCP ouvindo em http://127.0.0.1:{port}/mcp  (Ctrl+C para encerrar)");
+    for request in server.incoming_requests() {
+        handle_request(conn, request);
     }
     Ok(())
+}
+
+/// Inicia o servidor numa thread (usado pelo liga/desliga dentro da TUI).
+pub fn spawn(
+    server: tiny_http::Server,
+    db_path: String,
+    password: Option<String>,
+    stop: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let conn = match db::open(&db_path, password.as_deref()) {
+            Ok(c) => c,
+            Err(_) => return,
+        };
+        loop {
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            match server.recv_timeout(Duration::from_millis(150)) {
+                Ok(Some(request)) => handle_request(&conn, request),
+                Ok(None) => {}
+                Err(_) => break,
+            }
+        }
+    })
+}
+
+fn handle_request(conn: &Connection, mut request: tiny_http::Request) {
+    let method = request.method().as_str().to_uppercase();
+    let path = request.url().split('?').next().unwrap_or("").to_string();
+    if method == "POST" && path == "/mcp" {
+        let mut body = String::new();
+        let _ = request.as_reader().read_to_string(&mut body);
+        match handle_message(conn, &body) {
+            Some((code, text)) => {
+                let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
+                let resp = tiny_http::Response::from_string(text).with_status_code(code).with_header(header);
+                let _ = request.respond(resp);
+            }
+            None => {
+                let _ = request.respond(tiny_http::Response::empty(202));
+            }
+        }
+    } else if method == "GET" && path == "/mcp" {
+        let _ = request.respond(tiny_http::Response::from_string("satofre MCP — use POST /mcp (JSON-RPC 2.0)").with_status_code(200));
+    } else {
+        let _ = request.respond(tiny_http::Response::from_string("not found").with_status_code(404));
+    }
 }
 
 fn handle_message(conn: &Connection, body: &str) -> Option<(u16, String)> {
