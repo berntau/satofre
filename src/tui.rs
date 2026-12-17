@@ -205,6 +205,12 @@ enum DeleteAction {
     Line { id: i64 },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Focus {
+    Sidebar,
+    Main,
+}
+
 enum Mode {
     Normal,
     TxForm(Box<TxForm>),
@@ -223,6 +229,8 @@ enum Mode {
 struct App<'a> {
     conn: &'a Connection,
     tab: usize,
+    focus: Focus,
+    sidebar_visible: bool,
     sel: usize,
     offset: usize,
     accounts: Vec<db::AccountBalance>,
@@ -274,6 +282,8 @@ impl<'a> App<'a> {
         let mut a = Self {
             conn,
             tab: 0,
+            focus: Focus::Main,
+            sidebar_visible: false,
             sel: 0,
             offset: 0,
             accounts: vec![],
@@ -758,6 +768,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
                 .position(|r| rect_contains(r, m.column, m.row))
             {
                 app.set_tab(i);
+                app.focus = Focus::Main;
                 return Ok(());
             }
             if let Some(i) = app
@@ -766,6 +777,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
                 .position(|r| rect_contains(r, m.column, m.row))
             {
                 app.report_page = i;
+                app.focus = Focus::Main;
                 return Ok(());
             }
             if let Some(area) = app.list_area {
@@ -776,23 +788,66 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
                     let idx = app.offset + (m.row - top) as usize;
                     if idx < app.len() {
                         app.sel = idx;
+                        app.focus = Focus::Main;
                     }
                 }
             }
         }
         MouseEventKind::ScrollDown => {
             if app.tab <= 4 {
+                app.focus = Focus::Main;
                 app.move_sel(3);
             }
         }
         MouseEventKind::ScrollUp => {
             if app.tab <= 4 {
+                app.focus = Focus::Main;
                 app.move_sel(-3);
             }
         }
         _ => {}
     }
     Ok(())
+}
+
+/// Teclas com foco no menu lateral. Retorna true para sair.
+fn handle_sidebar_key(app: &mut App, code: KeyCode) -> Result<bool> {
+    match code {
+        KeyCode::Char('q') => return Ok(true),
+        KeyCode::Char('?') => {
+            app.show_help = true;
+            app.help_scroll = 0;
+        }
+        KeyCode::Char('o') => {
+            app.hide_values = !app.hide_values;
+            app.message = Some(
+                if app.hide_values { "valores ocultos" } else { "valores visíveis" }.into(),
+            );
+        }
+        KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('r') => {
+            app.reload()?;
+            app.message = Some("recarregado".into());
+        }
+        KeyCode::Char(c @ '1'..='6') => {
+            app.set_tab((c as u8 - b'1') as usize);
+            app.focus = Focus::Main;
+        }
+        KeyCode::Down | KeyCode::Char('j') => app.set_tab((app.tab + 1) % 6),
+        KeyCode::Up | KeyCode::Char('k') => app.set_tab((app.tab + 5) % 6),
+        KeyCode::Home | KeyCode::Char('g') => app.set_tab(0),
+        KeyCode::End | KeyCode::Char('G') => app.set_tab(5),
+        KeyCode::Enter
+        | KeyCode::Right
+        | KeyCode::Char('l')
+        | KeyCode::Tab
+        | KeyCode::BackTab
+        | KeyCode::Esc => {
+            app.focus = Focus::Main;
+        }
+        _ => {}
+    }
+    Ok(false)
 }
 
 /// Retorna true se deve sair.
@@ -830,6 +885,11 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
     let mode = std::mem::replace(&mut app.mode, Mode::Normal);
     match mode {
         Mode::Normal => {
+            if app.sidebar_visible && app.focus == Focus::Sidebar {
+                let quit = handle_sidebar_key(app, k.code)?;
+                app.mode = Mode::Normal;
+                return Ok(quit);
+            }
             let mut next = Mode::Normal;
             let mut quit = false;
             match k.code {
@@ -855,15 +915,26 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         app.f_search.clear();
                         app.apply_filters();
                         app.message = Some("filtros limpos".into());
+                    } else if app.sidebar_visible {
+                        app.focus = Focus::Sidebar;
                     }
+                }
+                KeyCode::Tab | KeyCode::BackTab if app.sidebar_visible => {
+                    app.focus = Focus::Sidebar;
                 }
                 KeyCode::Tab => app.set_tab((app.tab + 1) % 6),
                 KeyCode::BackTab => app.set_tab((app.tab + 5) % 6),
                 KeyCode::Right | KeyCode::Char('l') if app.tab == 5 => {
-                    app.report_page = (app.report_page + 1) % 5;
+                    if app.report_page < 4 {
+                        app.report_page += 1;
+                    }
                 }
                 KeyCode::Left | KeyCode::Char('h') if app.tab == 5 => {
-                    app.report_page = (app.report_page + 4) % 5;
+                    if app.report_page > 0 {
+                        app.report_page -= 1;
+                    } else if app.sidebar_visible {
+                        app.focus = Focus::Sidebar;
+                    }
                 }
                 KeyCode::Left | KeyCode::Char('h') if app.tab == 4 && app.profile_open.is_some() => {
                     app.profile_open = None;
@@ -883,8 +954,18 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         app.offset = 0;
                     }
                 }
-                KeyCode::Right | KeyCode::Char('l') => app.set_tab((app.tab + 1) % 6),
-                KeyCode::Left | KeyCode::Char('h') => app.set_tab((app.tab + 5) % 6),
+                KeyCode::Right | KeyCode::Char('l') => {
+                    if !app.sidebar_visible {
+                        app.set_tab((app.tab + 1) % 6);
+                    }
+                }
+                KeyCode::Left | KeyCode::Char('h') => {
+                    if app.sidebar_visible {
+                        app.focus = Focus::Sidebar;
+                    } else {
+                        app.set_tab((app.tab + 5) % 6);
+                    }
+                }
                 KeyCode::Char('?') => {
                     app.show_help = true;
                     app.help_scroll = 0;
@@ -900,12 +981,10 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     app.evo_months = PERIODS[(idx + 1) % PERIODS.len()];
                     app.message = Some(format!("período do gráfico: {} meses", app.evo_months));
                 }
-                KeyCode::Char('1') => app.set_tab(0),
-                KeyCode::Char('2') => app.set_tab(1),
-                KeyCode::Char('3') => app.set_tab(2),
-                KeyCode::Char('4') => app.set_tab(3),
-                KeyCode::Char('5') => app.set_tab(4),
-                KeyCode::Char('6') => app.set_tab(5),
+                KeyCode::Char(c @ '1'..='6') => {
+                    app.set_tab((c as u8 - b'1') as usize);
+                    app.focus = Focus::Main;
+                }
                 KeyCode::Down | KeyCode::Char('j') => app.move_sel(1),
                 KeyCode::Up | KeyCode::Char('k') => app.move_sel(-1),
                 KeyCode::PageDown if app.tab == 5 => {
@@ -2045,10 +2124,15 @@ fn sidebar_width(width: u16) -> u16 {
 }
 
 fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
+    let border_col = if app.focus == Focus::Sidebar {
+        ACCENT
+    } else {
+        BORDER
+    };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(BORDER))
+        .border_style(Style::default().fg(border_col))
         .style(Style::default().bg(PANEL).fg(TEXT))
         .padding(Padding::horizontal(1));
     let inner = block.inner(area);
@@ -2179,6 +2263,10 @@ fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
 
     let sw = sidebar_width(area.width);
+    app.sidebar_visible = sw > 0;
+    if sw == 0 {
+        app.focus = Focus::Main;
+    }
     let main_area = if sw > 0 {
         draw_sidebar(f, app, Rect::new(area.x, area.y, sw, area.height));
         Rect::new(
@@ -2202,15 +2290,27 @@ fn draw(f: &mut Frame, app: &mut App) {
 
     if sw > 0 {
         // ---------- barra superior (modo lateral): caminho + badges
+        let name_style = if app.focus == Focus::Sidebar {
+            Style::default().fg(MUTED).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        };
         let left = Line::from(vec![
             Span::raw(" "),
             Span::styled("› ", Style::default().fg(DIM)),
-            Span::styled(
-                tab_names[app.tab.min(5)],
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
+            Span::styled(tab_names[app.tab.min(5)], name_style),
         ]);
         f.render_widget(Paragraph::new(left), chunks[0]);
+        let nav_hint = if app.focus == Focus::Sidebar {
+            "Tab/→ conteúdo "
+        } else {
+            "Tab menu lateral "
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(nav_hint, Style::default().fg(DIM))))
+                .alignment(Alignment::Right),
+            chunks[0],
+        );
     } else {
         // ---------- barra superior (terminal estreito): marca + abas horizontais
         let names = [
@@ -2364,16 +2464,33 @@ fn draw(f: &mut Frame, app: &mut App) {
 
 fn footer_hints(app: &App) -> &'static str {
     match &app.mode {
-        Mode::Normal if app.tab == 0 => {
+        Mode::Normal if app.sidebar_visible && app.focus == Focus::Sidebar => {
+            "↑↓/j k muda de aba · Enter/→/Tab abre a aba à direita · 1–6 direto · o ocultar · m MCP"
+        }
+        Mode::Normal if !app.sidebar_visible && app.tab == 0 => {
             "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · Tab abas"
+        }
+        Mode::Normal if !app.sidebar_visible && app.tab == 2 => {
+            "a nova fixa · e editar · d excluir · Enter/p pagar·desfazer · [ ] mês · Tab abas"
+        }
+        Mode::Normal if !app.sidebar_visible && app.tab == 3 => {
+            "a novo ativo · e editar · p preço · d excluir · Tab abas"
+        }
+        Mode::Normal if !app.sidebar_visible && app.tab == 5 => {
+            "h l ← → · PgUp/PgDn páginas · [ ] mês · Tab abas"
+        }
+        Mode::Normal if app.tab == 0 => {
+            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · Tab menu"
         }
         Mode::Normal if app.tab == 1 => {
             "a nova · e/Enter editar · d excluir · / buscar · f conta · c categoria · x limpar"
         }
         Mode::Normal if app.tab == 2 => {
-            "a nova fixa · e editar · d excluir · Enter/p pagar·desfazer · [ ] mês"
+            "a nova fixa · e editar · d excluir · Enter/p pagar·desfazer · [ ] mês · Tab menu"
         }
-        Mode::Normal if app.tab == 3 => "a novo ativo · e editar · p preço · d excluir",
+        Mode::Normal if app.tab == 3 => {
+            "a novo ativo · e editar · p preço · d excluir · Tab menu"
+        }
         Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
             "a nova linha · e editar · d excluir · Esc/← voltar aos perfis"
         }
@@ -2381,12 +2498,18 @@ fn footer_hints(app: &App) -> &'static str {
             "a novo perfil · e renomear · d excluir · Enter/→ abrir perfil"
         }
         Mode::Normal if app.tab == 5 && app.report_page == 4 => {
-            "h l ← → · PgUp/PgDn páginas · t período · [ ] mês · Tab abas"
+            "h l ← → · PgUp/PgDn páginas · t período · [ ] mês · Tab menu"
         }
         Mode::Normal if app.tab == 5 => {
-            "h l ← → · PgUp/PgDn páginas · [ ] mês · Tab abas"
+            "h l ← → · PgUp/PgDn páginas · [ ] mês · Tab menu"
         }
-        Mode::Normal => "Tab abas · ↑↓ rolar · r recarregar · m MCP",
+        Mode::Normal => {
+            if app.sidebar_visible {
+                "Tab menu · ↑↓ rolar · r recarregar · m MCP"
+            } else {
+                "Tab abas · ↑↓ rolar · r recarregar · m MCP"
+            }
+        }
         Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar · Ctrl+U apagar",
         _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
     }
@@ -2502,10 +2625,12 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     ][app.tab.min(5)];
     let mut left: Vec<Line> = Vec::new();
     left.push(help_head("Navegação"));
-    left.push(help_key("1–6", "ir direto para a aba (menu lateral)"));
-    left.push(help_key("Tab/Shift+Tab", "próxima / anterior aba"));
-    left.push(help_key("h l ← →", "abas (em Relatórios: páginas)"));
-    left.push(help_key("j k ↑ ↓", "mover seleção"));
+    left.push(help_key("1–6", "ir direto para a aba"));
+    left.push(help_key("Tab/Shift+Tab", "alterna foco: menu ↔ conteúdo"));
+    left.push(help_key("Enter / l →", "no menu: abre a aba à direita"));
+    left.push(help_key("h / l / ← →", "←/h volta ao menu; Relatórios: página"));
+    left.push(help_key("j k ↑ ↓", "no menu: aba; no conteúdo: seleção"));
+    left.push(help_key("Esc", "volta ao menu (ou limpa filtro/perfil)"));
     left.push(help_key("g / G", "primeiro / último"));
     left.push(help_key("Home / End", "primeiro / último"));
     left.push(help_key("PgUp / PgDn", "página (lista ou Relatórios)"));
@@ -2539,7 +2664,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
     right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
     right.push(help_head("Mouse"));
-    right.push(help_plain("clique no menu lateral, nas páginas e nas linhas das listas"));
+    right.push(help_plain("clique no menu lateral (abre a aba) ou nas linhas/páginas"));
     right.push(help_plain("roda do mouse rola as listas"));
     right.push(help_head("Confirmação de exclusão"));
     right.push(help_plain("s ou Enter exclui · n ou Esc cancela"));

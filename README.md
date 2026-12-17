@@ -101,14 +101,22 @@ Em terminais com pelo menos 110 colunas há um **menu lateral fixo** à esquerda
 horizontais no topo. O topo da área principal mostra o caminho da aba atual (`› Transações`) e o
 rodapé mostra as teclas contextuais, mensagens e `? ajuda`.
 
+**Foco:** com o menu lateral visível, o foco fica no **menu lateral** (borda laranja) ou no
+**conteúdo** à direita. `Tab`/`Shift+Tab` alternam o foco; no menu, `↑`/`↓` (`j`/`k`) mudam de aba
+e `Enter`/`→`/`l` abrem o conteúdo à direita; no conteúdo, `←`/`h` (ou `Esc`, quando não está em
+filtro/perfil) voltam ao menu. `1`–`6` pulam direto para a aba com o foco no conteúdo. O topo
+mostra a dica `Tab menu lateral` / `Tab/→ conteúdo` conforme o foco.
+
 | Tecla | Onde | Ação |
 |---|---|---|
 | `q` / `Ctrl+C` | geral | sair (`Ctrl+C` sai de qualquer tela, inclusive formulários) |
 | `?` | geral | ajuda com todos os atalhos (rolável com `j`/`k`/`PgUp`/`PgDn`; fecha com `?` ou `Esc`) |
-| `1`–`6` | geral | ir direto para a aba no menu lateral: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios |
-| `Tab` / `Shift+Tab` | geral | próxima / anterior aba |
-| `←` `→` / `h` `l` | geral | trocar de aba (em Relatórios: página anterior/próxima) |
-| `↑` `↓` / `j` `k` | listas | rolar seleção |
+| `1`–`6` | geral | ir direto para a aba no menu lateral: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios (foco vai para o conteúdo) |
+| `Tab` / `Shift+Tab` | geral | alternar o foco entre o menu lateral e o conteúdo (sem menu lateral: próxima / anterior aba) |
+| `Enter` / `→` / `l` | menu lateral | abrir a aba selecionada à direita (foco no conteúdo) |
+| `←` `→` / `h` `l` | conteúdo | `←`/`h` volta ao menu lateral; em Relatórios: página anterior/próxima (na 1ª página `←` volta ao menu); dentro de um perfil: volta aos perfis |
+| `↑` `↓` / `j` `k` | menu / listas | no menu lateral muda de aba; nas listas move a seleção |
+| `Esc` | geral | volta ao menu lateral (ou limpa filtro / fecha perfil; nunca sai do app) |
 | `g` / `G` (`Home` / `End`) | listas | primeiro / último item |
 | `PgUp` / `PgDn` | listas, Relatórios | página (em Relatórios: página anterior/próxima) |
 | `r` | geral | recarregar do banco |
@@ -129,7 +137,7 @@ rodapé mostra as teclas contextuais, mensagens e `? ajuda`.
 | `[` / `]` | Relatórios | mês anterior / próximo mês |
 | `t` | Relatórios (Evolução) | alterna o período do gráfico (6 / 12 / 24 / 60 meses) |
 | `o` | geral | ocultar / mostrar valores (modo privacidade) |
-| `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no topo) |
+| `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no menu lateral ou no topo) |
 | mouse | geral | clique no menu lateral, nas páginas de Relatórios e nas linhas das listas; roda do mouse rola as listas |
 
 O rodapé mostra as teclas da aba atual à esquerda e a mensagem + `? ajuda` à direita. Na aba
