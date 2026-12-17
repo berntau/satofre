@@ -2171,17 +2171,18 @@ const TEXT: Color = Color::Rgb(230, 237, 243);
 const DIM: Color = Color::Rgb(72, 79, 88);
 const SELBG: Color = Color::Rgb(48, 54, 61);
 
-// Ícones Nerd Font (Font Awesome) usados no menu lateral, na tela inicial e no topo.
-const ICON_HOME: &str = "\u{f015}";
-const ICON_RESUMO: &str = "\u{f200}";
-const ICON_TX: &str = "\u{f0ec}";
-const ICON_FIXOS: &str = "\u{f073}";
-const ICON_ATIVOS: &str = "\u{f0b1}";
-const ICON_PRECO: &str = "\u{f15a}";
-const ICON_RELATORIOS: &str = "\u{f201}";
-const ICON_HELP: &str = "\u{f128}";
-const ICON_QUIT: &str = "\u{f08b}";
-const ICON_BOLT: &str = "\u{f0e7}";
+// Ícones Unicode universais (BMP, sem Private Use Area / Nerd Font):
+// aparecem em qualquer terminal/fonte com fallback de símbolos do sistema.
+const ICON_HOME: &str = "⌂"; // casa
+const ICON_RESUMO: &str = "▦"; // grade / dashboard
+const ICON_TX: &str = "⇄"; // troca / transações
+const ICON_FIXOS: &str = "↻"; // recorrente
+const ICON_ATIVOS: &str = "◈"; // gema / ativos
+const ICON_PRECO: &str = "₿"; // bitcoin
+const ICON_RELATORIOS: &str = "◔"; // gráfico
+const ICON_HELP: &str = "?";
+const ICON_QUIT: &str = "✕";
+const ICON_BOLT: &str = "↯";
 const TAB_ICONS: [&str; 6] = [
     ICON_RESUMO,
     ICON_TX,
@@ -2222,7 +2223,7 @@ fn panel_block(title: &str) -> Block<'static> {
         .padding(Padding::horizontal(1))
         .title(Span::styled(
             format!(" {title} "),
-            Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+            Style::default().fg(MUTED),
         ))
 }
 
@@ -2319,8 +2320,16 @@ fn home_menu_line(
     } else {
         Style::default().fg(MUTED)
     };
+    let lead = if selected {
+        Span::styled(
+            "▌ ",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )
+    } else {
+        Span::raw("  ")
+    };
     Line::from(vec![
-        Span::raw("  "),
+        lead,
         Span::styled(
             icon.to_string(),
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
@@ -2503,6 +2512,13 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         Paragraph::new(Span::styled(sep.clone(), Style::default().fg(BORDER))),
         chunks[1],
     );
+    f.render_widget(
+        Paragraph::new(Span::styled(
+            trunc(" navegação", inner.width as usize),
+            Style::default().fg(DIM).add_modifier(Modifier::BOLD),
+        )),
+        chunks[2],
+    );
 
     // menu vertical: 0 Início + 6 abas com ícones (estilo LazyVim)
     let names = [
@@ -2540,14 +2556,8 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
             );
         } else {
             let line = Line::from(vec![
-                Span::styled(
-                    format!(" {} ", menu_idx),
-                    Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
-                ),
-                Span::styled(
-                    format!("{icon} "),
-                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-                ),
+                Span::styled(format!(" {} ", menu_idx), Style::default().fg(DIM)),
+                Span::styled(format!("{icon} "), Style::default().fg(MUTED)),
                 Span::styled(*name, Style::default().fg(MUTED)),
             ]);
             f.render_widget(Paragraph::new(line), row);
@@ -2654,11 +2664,19 @@ fn draw(f: &mut Frame, app: &mut App) {
         } else {
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
         };
+        let bar_style = if app.focus == Focus::Sidebar {
+            Style::default().fg(BORDER)
+        } else {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        };
         let left = Line::from(vec![
             Span::raw(" "),
-            Span::styled("› ", Style::default().fg(DIM)),
+            Span::styled("▌ ", bar_style),
             Span::styled(format!("{} ", TAB_ICONS[app.tab.min(5)]), icon_style),
-            Span::styled(tab_names[app.tab.min(5)], name_style),
+            Span::styled(
+                tab_names[app.tab.min(5)].to_uppercase(),
+                name_style,
+            ),
         ]);
         f.render_widget(Paragraph::new(left), chunks[0]);
         let nav_hint = if app.focus == Focus::Sidebar {

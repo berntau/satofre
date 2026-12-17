@@ -106,8 +106,12 @@ grande `SATOFRE` em blocos, legenda `finanças pessoais em sats`, menu com ícon
 direita (`1`–`6` abas, `?` ajuda, `q` sair) e uma linha de status (`⚡ satofre v… · N transações ·
 MCP …`). Navegue com `↑`/`↓` (`j`/`k`), abra com `Enter`/`→`/`l` (ou direto por `1`–`6`), use o
 mouse clique/roda e volte para ela a qualquer momento com **`0`**. O item `0 Início` também fica
-no topo do menu lateral. Os ícones usam uma **Nerd Font** (recomendado usar uma no terminal;
-sem ela aparecem como quadradinhos).
+no topo do menu lateral. Os ícones são símbolos Unicode universais (`⌂ ▦ ⇄ ↻ ◈ ₿ ◔ ? ✕ ↯`), sem
+depender de fonte Nerd Font.
+
+A hierarquia visual separa navegação de conteúdo: a aba atual fica em destaque laranja no menu,
+o título da página aparece em maiúsculas com barra laranja no topo (`▌ ◔ RELATÓRIOS`) quando o
+foco está no conteúdo, e os títulos dos painéis ficam em cinza sem negrito.
 
 **Foco:** com o menu lateral visível, o foco fica no **menu lateral** (borda laranja) ou no
 **conteúdo** à direita. `Tab`/`Shift+Tab` alternam o foco; no menu, `↑`/`↓` (`j`/`k`) mudam de aba
