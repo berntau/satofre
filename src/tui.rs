@@ -1054,7 +1054,7 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Tab => app.set_tab((app.tab + 1) % 6),
                 KeyCode::BackTab => app.set_tab((app.tab + 5) % 6),
                 KeyCode::Right | KeyCode::Char('l') if app.tab == 5 => {
-                    if app.report_page < 4 {
+                    if app.report_page < 5 {
                         app.report_page += 1;
                     }
                 }
@@ -1101,7 +1101,7 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 }
                 KeyCode::Char('g') if app.tab <= 4 => app.sel = 0,
                 KeyCode::Char('G') if app.tab <= 4 => app.sel = app.len().saturating_sub(1),
-                KeyCode::Char('t') if app.tab == 5 && app.report_page == 4 => {
+                KeyCode::Char('t') if app.tab == 5 && app.report_page == 1 => {
                     const PERIODS: [usize; 4] = [6, 12, 24, 60];
                     let idx = PERIODS
                         .iter()
@@ -1117,10 +1117,10 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Down | KeyCode::Char('j') => app.move_sel(1),
                 KeyCode::Up | KeyCode::Char('k') => app.move_sel(-1),
                 KeyCode::PageDown if app.tab == 5 => {
-                    app.report_page = (app.report_page + 1) % 5;
+                    app.report_page = (app.report_page + 1) % 6;
                 }
                 KeyCode::PageUp if app.tab == 5 => {
-                    app.report_page = (app.report_page + 4) % 5;
+                    app.report_page = (app.report_page + 5) % 6;
                 }
                 KeyCode::PageDown => app.move_sel(10),
                 KeyCode::PageUp => app.move_sel(-10),
@@ -2273,6 +2273,22 @@ fn input_span(value: &str, focused: bool, is_text: bool) -> Span<'static> {
     Span::styled(format!(" {shown:<28} "), style)
 }
 
+fn price_change_pct(conn: &rusqlite::Connection) -> Option<f64> {
+    let mut st = conn
+        .prepare("SELECT btc_brl FROM prices ORDER BY date DESC LIMIT 2")
+        .ok()?;
+    let vals: Vec<f64> = st
+        .query_map([], |r| r.get::<_, f64>(0))
+        .ok()?
+        .filter_map(|r| r.ok())
+        .collect();
+    if vals.len() < 2 || vals[1] <= 0.0 {
+        None
+    } else {
+        Some((vals[0] / vals[1] - 1.0) * 100.0)
+    }
+}
+
 fn sidebar_width(width: u16) -> u16 {
     if width >= 116 {
         22
@@ -2679,16 +2695,42 @@ fn draw(f: &mut Frame, app: &mut App) {
             ),
         ]);
         f.render_widget(Paragraph::new(left), chunks[0]);
-        let nav_hint = if app.focus == Focus::Sidebar {
-            "Tab/→ conteúdo "
-        } else {
-            "Tab menu lateral "
-        };
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(nav_hint, Style::default().fg(DIM))))
-                .alignment(Alignment::Right),
-            chunks[0],
-        );
+        // faixa de cotações à direita (estilo painel do topo): BTC/BRL + variação, USD/BRL, BTC/USD
+        let mut right: Vec<Span> = Vec::new();
+        if let Some(p) = app.price {
+            right.push(Span::styled("BTC/BRL ", Style::default().fg(MUTED)));
+            right.push(Span::styled(
+                db::fmt_brl((p * 100.0).round() as i64).replace("R$ ", "R$ "),
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ));
+            if let Some(chg) = price_change_pct(app.conn) {
+                let color = if chg >= 0.0 { GREEN } else { RED };
+                right.push(Span::styled(
+                    format!(" {:+.2}%", chg).replace('.', ","),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ));
+            }
+            if let Some(fx) = report::fx_rate(app.conn, "USD").filter(|r| *r > 0.0) {
+                right.push(Span::styled("  ·  USD/BRL ", Style::default().fg(MUTED)));
+                right.push(Span::styled(
+                    format!("R$ {:.2}", fx).replace('.', ","),
+                    Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                ));
+                if chunks[0].width >= 94 {
+                    let usd_cents = ((p / fx) * 100.0).round() as i64;
+                    right.push(Span::styled("  ·  BTC/USD ", Style::default().fg(MUTED)));
+                    right.push(Span::styled(
+                        db::fmt_brl(usd_cents).replace("R$", "US$"),
+                        Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                    ));
+                }
+            }
+            right.push(Span::raw(" "));
+            f.render_widget(
+                Paragraph::new(Line::from(right)).alignment(Alignment::Right),
+                chunks[0],
+            );
+        }
     } else {
         // ---------- barra superior (terminal estreito): marca + abas horizontais
         let names = [
@@ -2875,7 +2917,7 @@ fn footer_hints(app: &App) -> &'static str {
         Mode::Normal if app.tab == 4 => {
             "a novo perfil · e renomear · d excluir · Enter/→ abrir perfil"
         }
-        Mode::Normal if app.tab == 5 && app.report_page == 4 => {
+        Mode::Normal if app.tab == 5 && app.report_page == 1 => {
             "h l ← → · PgUp/PgDn páginas · t período · [ ] mês · Tab menu"
         }
         Mode::Normal if app.tab == 5 => {
@@ -2965,7 +3007,7 @@ fn current_tab_help(app: &App) -> Vec<(&'static str, &'static str)> {
             ("h l ← →", "página anterior / próxima"),
             ("PgUp / PgDn", "página anterior / próxima"),
             ("[ ]", "mudar o mês dos relatórios"),
-            ("t", "período do gráfico (na página Evolução)"),
+            ("t", "período do gráfico (em Patrimônio)"),
         ],
         _ => vec![],
     }
@@ -3040,7 +3082,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     right.push(help_plain("no perfil: a linha · e editar · d excluir · Esc volta"));
     right.push(help_head("Relatórios"));
     right.push(help_plain("h l ← → / PgUp/PgDn trocam a página"));
-    right.push(help_plain("[ ] muda o mês · Evolução: t alterna 6/12/24/60 meses"));
+    right.push(help_plain("[ ] muda o mês · Patrimônio: t alterna 6/12/24/60 meses"));
     right.push(help_head("Formulários"));
     right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
     right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
@@ -3940,27 +3982,80 @@ fn draw_profiles(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_stateful_widget(table, area, &mut st);
 }
 
+fn indicator_color(zone: &str) -> Color {
+    let z = zone.to_lowercase();
+    if z.contains("sobrevalorizado")
+        || z.contains("sobrecomprado")
+        || z.contains("topo")
+        || z.contains("aquecido")
+        || z.contains("estendido")
+        || z.contains("bull")
+    {
+        RED
+    } else if z.contains("oportunidade")
+        || z.contains("acumulação")
+        || z.contains("subvalorizado")
+        || z.contains("sobrevendido")
+        || z.contains("fundo")
+        || z.contains("longe do topo")
+    {
+        GREEN
+    } else {
+        TEXT
+    }
+}
+
+/// Card simples de dashboard: linhas rótulo (esq.) + valor alinhado à direita.
+fn draw_card(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    rows: &[(String, String, Option<Color>)],
+) {
+    if area.width < 8 || area.height < 3 {
+        return;
+    }
+    let block = panel_block(title);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let max_rows = inner.height as usize;
+    let total_w = inner.width as usize;
+    let label_w = (total_w * 52 / 100).clamp(8, total_w.saturating_sub(6));
+    let val_w = total_w.saturating_sub(label_w).max(1);
+    let mut lines: Vec<Line> = Vec::new();
+    for (label, value, color) in rows.iter().take(max_rows) {
+        let lab = trunc(label, label_w.saturating_sub(1));
+        let val = trunc(value, val_w);
+        let gap = total_w.saturating_sub(lab.chars().count() + val.chars().count());
+        let vstyle = Style::default()
+            .fg(color.unwrap_or(TEXT))
+            .add_modifier(Modifier::BOLD);
+        lines.push(Line::from(vec![
+            Span::styled(lab, Style::default().fg(MUTED)),
+            Span::raw(" ".repeat(gap.max(1))),
+            Span::styled(val, vstyle),
+        ]));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     let top = Layout::vertical([Constraint::Length(1), Constraint::Min(3)]).split(area);
-    let pages = ["Resumo", "Mensal", "Categorias", "Sats", "Evolução"];
-    let mut spans: Vec<Span> = vec![
-        Span::raw(" "),
-        Span::styled(
-            "Relatórios",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" › ", Style::default().fg(DIM)),
+    let pages = [
+        "Resumo",
+        "Patrimônio",
+        "Fluxo",
+        "Sats",
+        "Categorias",
+        "Indicadores",
     ];
-    let mut cursor_x = top[0].x
-        + spans
-            .iter()
-            .map(|sp| sp.width() as u16)
-            .sum::<u16>();
+    let mut spans: Vec<Span> = vec![Span::raw(" ")];
+    let mut cursor_x = top[0].x + 1;
     for (i, p) in pages.iter().enumerate() {
         let label = format!(" {p} ");
         let w = label.chars().count() as u16;
         app.page_hits.push(Rect::new(cursor_x, top[0].y, w, 1));
-        cursor_x = cursor_x.saturating_add(w + 1);
+        cursor_x = cursor_x.saturating_add(w);
         if i == app.report_page {
             spans.push(Span::styled(
                 label,
@@ -3969,20 +4064,15 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             spans.push(Span::styled(label, Style::default().fg(MUTED)));
         }
-        spans.push(Span::raw(" "));
     }
-    spans.push(Span::styled(
-        format!(" {}/5", app.report_page + 1),
-        Style::default().fg(DIM),
-    ));
     spans.push(Span::styled("  ·  mês ", Style::default().fg(DIM)));
     spans.push(Span::styled(
         format!("‹ {} ›", app.report_month),
         Style::default().fg(TEXT),
     ));
-    if app.report_page == 4 {
+    if app.report_page == 1 {
         spans.push(Span::styled(
-            format!("  ·  período {} meses (t)", app.evo_months),
+            format!("  ·  {}m (t)", app.evo_months),
             Style::default().fg(MUTED),
         ));
     }
@@ -4010,326 +4100,404 @@ fn draw_reports(f: &mut Frame, app: &mut App, area: Rect) {
     let sm = report::stack_metrics(app.conn);
 
     match app.report_page {
-        1 => draw_reports_monthly(f, app, body),
-        2 => draw_reports_categories(f, app, body, &mr, price),
+        1 => draw_reports_evolution(f, app, body),
+        2 => draw_reports_fluxo(f, app, body),
         3 => draw_reports_sats(f, app, body),
-        4 => draw_reports_evolution(f, app, body),
-        _ => draw_reports_overview(f, app, body, &t, price, &mr, &ath, &stats, &sm),
+        4 => draw_reports_categories(f, app, body, &mr, price),
+        5 => draw_reports_indicadores(f, app, body),
+        _ => draw_reports_resumo(f, app, body, &t, price, &ath, &stats, &sm),
     }
 }
 
-fn draw_reports_overview(
+fn draw_reports_resumo(
     f: &mut Frame,
     app: &mut App,
     area: Rect,
     t: &report::Totals,
     price: f64,
-    mr: &report::MonthReport,
     ath: &Option<report::AthInfo>,
     stats: &Option<report::Statistics>,
     sm: &report::StackMetrics,
 ) {
     let hide = app.hide_values;
-    let series = report::monthly_series(app.conn, &app.report_month, 12).unwrap_or_default();
-    let chunks = Layout::vertical([Constraint::Length(15), Constraint::Min(3)]).split(area);
+    let fiat = t.fiat_cents;
+    let assets = t.assets_cents;
+    let sats = t.btc_sats;
+    let btc_brl_cents = (sats as f64 / 1e8 * price * 100.0).round() as i64;
+    let fx_usd = report::fx_rate(app.conn, "USD").filter(|r| *r > 0.0);
+    let usd_fmt = |reais: f64| -> String {
+        db::fmt_brl((reais * 100.0).round() as i64).replacen("R$", "US$", 1)
+    };
+    let total_usd = fx_usd.map(|r| t.total_brl_cents as f64 / 100.0 / r);
+    let pct_btc = if t.total_brl_cents > 0 {
+        btc_brl_cents as f64 / t.total_brl_cents as f64 * 100.0
+    } else {
+        0.0
+    };
 
-    let btc_brl = (t.btc_sats as f64 / 1e8 * price * 100.0).round() as i64;
-    let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled("Patrimônio hoje  ", Style::default().fg(MUTED)),
-        Span::styled(
+    // ---- Patrimônio
+    let pat_rows: Vec<(String, String, Option<Color>)> = vec![
+        (
+            "Total (em BTC)".into(),
+            format!("≈ {} sats", v_int(hide, t.total_sats)),
+            Some(ACCENT),
+        ),
+        (
+            "Total (em R$)".into(),
             v_brl(hide, t.total_brl_cents),
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            Some(ACCENT),
         ),
-        Span::raw("  ≈  "),
-        Span::styled(
-            format!("{} sats", v_int(hide, t.total_sats)),
-            Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+        (
+            "Total (em USD)".into(),
+            total_usd
+                .map(|v| if hide { "••••••".into() } else { usd_fmt(v) })
+                .unwrap_or_else(|| "—".into()),
+            None,
         ),
-    ]));
-    let usd_txt = report::fx_rate(app.conn, "USD")
-        .filter(|r| *r > 0.0)
-        .map(|r| format!(" · ≈ US$ {:.2}", t.total_brl_cents as f64 / 100.0 / r))
-        .unwrap_or_default();
-    lines.push(Line::from(vec![
-        Span::styled("  contas ", Style::default().fg(DIM)),
-        Span::styled(db::fmt_brl(t.fiat_cents), Style::default().fg(TEXT)),
-        Span::styled(" · BTC ", Style::default().fg(DIM)),
-        Span::styled(
-            format!("{} sats ({})", fmt_int(t.btc_sats), db::fmt_brl(btc_brl)),
-            Style::default().fg(TEXT),
+        (
+            "BTC".into(),
+            format!("{} sats", fmt_int(sats)),
+            None,
         ),
-        Span::styled(" · ativos ", Style::default().fg(DIM)),
-        Span::styled(db::fmt_brl(t.assets_cents), Style::default().fg(TEXT)),
-        Span::styled(
-            format!("   BTC = R$ {:.2}{usd_txt}", price),
-            Style::default().fg(DIM),
+        (
+            "Preço do BTC".into(),
+            db::fmt_brl((price * 100.0).round() as i64),
+            None,
         ),
-    ]));
-    if let Some(a) = ath {
-        let color = if a.decline_pct >= 0.0 { GREEN } else { RED };
-        lines.push(Line::from(vec![
-            Span::styled("Máxima histórica  ", Style::default().fg(MUTED)),
-            Span::styled(
+        ("Contas (fiat)".into(), db::fmt_brl(fiat), None),
+        ("Ativos".into(), db::fmt_brl(assets), None),
+        ("% em BTC".into(), format!("{:.1}%", pct_btc), None),
+    ];
+    let pat_title = "◈ Patrimônio".to_string();
+
+    // ---- ATH
+    let ath_rows: Vec<(String, String, Option<Color>)> = if let Some(a) = ath {
+        let diff_color = if a.decline_pct >= 0.0 { GREEN } else { RED };
+        vec![
+            (
+                "Máxima histórica".into(),
                 db::fmt_brl(a.ath_cents),
-                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+                Some(ACCENT),
             ),
-            Span::styled(format!(" em {}", a.ath_date), Style::default().fg(DIM)),
-            Span::raw("  ·  hoje "),
-            Span::styled(
+            ("Data".into(), a.ath_date.clone(), None),
+            (
+                "Diferença atual".into(),
                 format!("{:+.1}%", a.decline_pct),
-                Style::default().fg(color).add_modifier(Modifier::BOLD),
+                Some(diff_color),
             ),
-        ]));
-        let p_ath = a
-            .btc_price_to_ath
-            .map(|p| format!(" · BTC p/ voltar ao ATH: R$ {:.2}", p))
-            .unwrap_or_default();
-        lines.push(Line::from(vec![
-            Span::styled("  drawdown máx.   ", Style::default().fg(DIM)),
-            Span::styled(
+            (
+                "Maior queda".into(),
                 format!("{:.1}% em {}", a.max_drawdown_pct, a.max_drawdown_date),
-                Style::default().fg(MUTED),
+                Some(RED),
             ),
-            Span::styled(
-                format!("  ·  {} dias submerso{p_ath}", a.days_under_water),
-                Style::default().fg(DIM),
+            ("Dias submerso".into(), format!("{}", a.days_under_water), None),
+            (
+                "Preço BTC p/ ATH".into(),
+                a.btc_price_to_ath
+                    .map(|p| db::fmt_brl((p * 100.0).round() as i64))
+                    .unwrap_or_else(|| "—".into()),
+                None,
             ),
-        ]));
-        let scolor = if a.stack_decline_pct >= 0.0 { GREEN } else { RED };
-        lines.push(Line::from(vec![
-            Span::styled("Stack máximo      ", Style::default().fg(MUTED)),
-            Span::styled(
+        ]
+    } else {
+        vec![("Máxima histórica".into(), "—".into(), Some(DIM))]
+    };
+
+    // ---- Stack
+    let stack_rows: Vec<(String, String, Option<Color>)> = {
+        let mut rows = vec![
+            (
+                "Stack atual".into(),
+                format!("{} sats", fmt_int(sm.sats)),
+                Some(ACCENT),
+            ),
+            (
+                "% do supply".into(),
+                format!("{:.8}%", sm.pct_supply),
+                None,
+            ),
+            (
+                "Ranking global".into(),
+                format!("até {}", fmt_int(sm.people_same_stack)),
+                None,
+            ),
+        ];
+        if let Some(a) = ath {
+            rows.push((
+                "Stack máximo".into(),
                 format!("{} sats", fmt_int(a.max_stack)),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!(" em {}", a.max_stack_date), Style::default().fg(DIM)),
-            Span::raw("  ·  hoje "),
-            Span::styled(
+                None,
+            ));
+            rows.push(("Data do máximo".into(), a.max_stack_date.clone(), None));
+            let c = if a.stack_decline_pct >= 0.0 { GREEN } else { RED };
+            rows.push((
+                "Queda do máximo".into(),
                 format!("{:+.1}%", a.stack_decline_pct),
-                Style::default().fg(scolor).add_modifier(Modifier::BOLD),
+                Some(c),
+            ));
+        }
+        rows
+    };
+
+    // ---- Estatísticas
+    let stats_rows: Vec<(String, String, Option<Color>)> = if let Some(st) = stats {
+        vec![
+            (
+                "Mediana despesas (12m)".into(),
+                db::fmt_brl(st.median_expenses_cents),
+                None,
             ),
-        ]));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  stack atual = {:.8}% do supply  ·  até {} pessoas poderiam ter esse stack",
-                sm.pct_supply, fmt_int(sm.people_same_stack)
+            (
+                "Mediana em sats (12m)".into(),
+                st.median_sats
+                    .map(|v| format!("{} sats", fmt_int(v)))
+                    .unwrap_or_else(|| "—".into()),
+                None,
             ),
-            Style::default().fg(DIM),
-        )));
+            (
+                "Cobertura (meses)".into(),
+                format!("{:.1}", st.coverage_months),
+                None,
+            ),
+            (
+                "Evolução YoY".into(),
+                st.yoy_pct
+                    .map(|y| format!("{y:+.1}%"))
+                    .unwrap_or_else(|| "—".into()),
+                st.yoy_pct.map(|y| if y >= 0.0 { RED } else { GREEN }),
+            ),
+        ]
     } else {
-        lines.push(Line::from(Span::styled(
-            "sem dados suficientes para máxima/stack",
-            Style::default().fg(DIM),
-        )));
-    }
-    let sobra = mr.income_cents - mr.expense_cents;
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled(format!("Mês {}   ", mr.month), Style::default().fg(MUTED)),
-        Span::styled("Receitas ", Style::default().fg(DIM)),
-        Span::styled(db::fmt_brl(mr.income_cents), Style::default().fg(GREEN)),
-        Span::styled(" · Despesas ", Style::default().fg(DIM)),
-        Span::styled(db::fmt_brl(mr.expense_cents), Style::default().fg(RED)),
-        Span::styled(" · Sobra ", Style::default().fg(DIM)),
-        Span::styled(
-            db::fmt_brl(sobra),
-            Style::default()
-                .fg(if sobra >= 0 { GREEN } else { RED })
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    let btc_in_brl = mr.btc_in_sats as f64 / 1e8 * price;
-    let btc_out_brl = mr.btc_out_sats as f64 / 1e8 * price;
-    lines.push(Line::from(vec![
-        Span::styled("BTC no mês       ", Style::default().fg(MUTED)),
-        Span::styled(
-            format!(
-                "+{} sats (≈ {})",
-                fmt_int(mr.btc_in_sats),
-                v_brl(false, (btc_in_brl * 100.0).round() as i64)
-            ),
-            Style::default().fg(GREEN),
-        ),
-        Span::styled(" · ", Style::default().fg(DIM)),
-        Span::styled(
-            format!(
-                "-{} sats (≈ {})",
-                fmt_int(mr.btc_out_sats),
-                v_brl(false, (btc_out_brl * 100.0).round() as i64)
-            ),
-            Style::default().fg(RED),
-        ),
-    ]));
-    let total_result_cents = mr.income_cents - mr.expense_cents
-        + ((mr.btc_in_sats - mr.btc_out_sats) as f64 / 1e8 * price * 100.0).round() as i64;
-    lines.push(Line::from(vec![
-        Span::styled("Resultado total  ", Style::default().fg(MUTED)),
-        Span::styled(
-            v_brl(hide, total_result_cents),
-            Style::default()
-                .fg(if total_result_cents >= 0 { GREEN } else { RED })
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!(
-                "  (inclui BTC convertido pelo preço de {})",
-                Local::now().format("%d/%m")
-            ),
-            Style::default().fg(DIM),
-        ),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("Stack no mês     ", Style::default().fg(MUTED)),
-        Span::styled(
-            format!(
-                "{}{} sats",
-                if mr.btc_net_change_sats >= 0 { "+" } else { "" },
-                fmt_int(mr.btc_net_change_sats)
-            ),
-            Style::default()
-                .fg(if mr.btc_net_change_sats >= 0 { GREEN } else { RED })
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            format!("   (stack atual: {} sats)", fmt_int(t.btc_sats)),
-            Style::default().fg(DIM),
-        ),
-    ]));
-    let mut comp: Vec<String> = Vec::new();
-    if mr.btc_bought_sats > 0 {
-        comp.push(format!("compras +{}", fmt_int(mr.btc_bought_sats)));
-    }
-    if mr.btc_sold_sats > 0 {
-        comp.push(format!("vendas -{}", fmt_int(mr.btc_sold_sats)));
-    }
-    if mr.btc_in_sats > 0 {
-        comp.push(format!("rendimentos +{}", fmt_int(mr.btc_in_sats)));
-    }
-    if mr.btc_out_sats > 0 {
-        comp.push(format!("custos -{}", fmt_int(mr.btc_out_sats)));
-    }
-    if mr.btc_asset_sats > 0 {
-        comp.push(format!("ativos -{}", fmt_int(mr.btc_asset_sats)));
-    }
-    if mr.btc_other_sats != 0 {
-        comp.push(format!(
-            "transf./saldos {}{}",
-            if mr.btc_other_sats >= 0 { "+" } else { "" },
-            fmt_int(mr.btc_other_sats)
-        ));
-    }
-    if !comp.is_empty() {
-        lines.push(Line::from(vec![
-            Span::styled("  composição     ", Style::default().fg(DIM)),
-            Span::styled(comp.join(" · "), Style::default().fg(MUTED)),
-        ]));
-    } else {
-        lines.push(Line::from(""));
-    }
-    if let Some(st) = stats {
-        let yoy = st
-            .yoy_pct
-            .map(|y| format!(" ({:+.1}% YoY)", y))
-            .unwrap_or_default();
-        let ms = st
-            .median_sats
-            .map(|v| format!(" · mediana em sats {}", fmt_int(v)))
-            .unwrap_or_default();
-        lines.push(Line::from(vec![
-            Span::styled("Estatísticas     ", Style::default().fg(MUTED)),
-            Span::styled(
-                format!(
-                    "mediana despesas 12m {}{}{} · cobertura do patrimônio {:.1} meses",
-                    db::fmt_brl(st.median_expenses_cents),
-                    yoy,
-                    ms,
-                    st.coverage_months
+        vec![("Estatísticas".into(), "—".into(), Some(DIM))]
+    };
+
+    // ---- Burn rate
+    let burn_rows: Vec<(String, String, Option<Color>)> =
+        if let Ok(b) = report::burn_rate(app.conn, &app.report_month) {
+            let proj = match b.projected_cents {
+                Some(p) => db::fmt_brl(p),
+                None => "a partir do dia 5".into(),
+            };
+            vec![
+                (
+                    "Gasto até agora".into(),
+                    db::fmt_brl(b.spent_cents),
+                    None,
                 ),
-                Style::default().fg(TEXT),
-            ),
-        ]));
-    }
+                (
+                    "Gasto médio diário".into(),
+                    db::fmt_brl(b.avg_daily_cents),
+                    None,
+                ),
+                ("Projeção fim do mês".into(), proj, None),
+                (
+                    "Mediana mensal (12m)".into(),
+                    db::fmt_brl(b.median_cents),
+                    None,
+                ),
+                (
+                    "vs mediana".into(),
+                    b.vs_median_pct
+                        .map(|v| format!("{v:+.1}%"))
+                        .unwrap_or_else(|| "—".into()),
+                    b.vs_median_pct
+                        .map(|v| if v >= 0.0 { RED } else { GREEN }),
+                ),
+            ]
+        } else {
+            vec![("Taxa de queima".into(), "—".into(), Some(DIM))]
+        };
 
-    let head_block = panel_block("visão geral");
-    let head_inner = head_block.inner(chunks[0]);
-    f.render_widget(head_block, chunks[0]);
-    f.render_widget(Paragraph::new(lines), head_inner);
-
-    let cols =
-        Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).split(chunks[1]);
-
-    if mr.by_category.is_empty() {
-        let p = Paragraph::new(Span::styled(
-            "Sem despesas neste mês.",
-            Style::default().fg(MUTED),
-        ))
-        .block(panel_block("Despesas por categoria"));
-        f.render_widget(p, cols[0]);
-    } else {
-        let total = mr.expense_cents.max(1);
-        let rows: Vec<Row> = mr
-            .by_category
+    // ---- Simulados
+    let sim_rows: Vec<(String, String, Option<Color>)> = if price > 0.0 {
+        [0.5f64, 0.75, 1.5, 2.0]
             .iter()
-            .map(|(c, v)| {
-                Row::new(vec![
-                    Cell::from(Span::styled(trunc(c, 18), Style::default().fg(TEXT))),
-                    cell_r(db::fmt_brl(*v), Style::default().fg(RED)),
-                    cell_r(
-                        format!("{:.0}%", *v as f64 / total as f64 * 100.0),
-                        Style::default().fg(MUTED),
-                    ),
-                ])
+            .map(|f| {
+                let sim_price = price * f;
+                let total = fiat
+                    + assets
+                    + (sats as f64 / 1e8 * sim_price * 100.0).round() as i64;
+                (
+                    format!("{:.0}% · BTC {}", f * 100.0, fmt_axis_reais(sim_price)),
+                    v_brl(hide, total),
+                    None,
+                )
             })
-            .collect();
-        let table = Table::new(
-            rows,
-            [
-                Constraint::Min(14),
-                Constraint::Length(14),
-                Constraint::Length(5),
-            ],
-        )
-        .header(hdr(&[("Categoria", false), ("Valor", true), ("%", true)]))
-        .block(panel_block("Despesas por categoria"));
-        f.render_widget(table, cols[0]);
+            .collect()
+    } else {
+        vec![("Preços simulados".into(), "—".into(), Some(DIM))]
+    };
+
+    // ---- Indicadores (resumo: 4 primeiros locais)
+    let inds = report::indicators(app.conn);
+    let mut ind_rows: Vec<(String, String, Option<Color>)> = Vec::new();
+    for ind in inds.iter().take(7) {
+        let val = if ind.available {
+            format!("{} · {}", ind.value, ind.zone)
+        } else {
+            "—".to_string()
+        };
+        let col = if ind.available {
+            Some(indicator_color(&ind.zone))
+        } else {
+            Some(DIM)
+        };
+        ind_rows.push((ind.name.to_string(), val, col));
     }
 
-    let rows: Vec<Row> = series
-        .iter()
-        .map(|r| {
-            let v = if r.value_cents < 0 {
-                "—".to_string()
-            } else {
-                db::fmt_brl(r.value_cents)
-            };
-            let st = if r.btc_sats < 0 {
-                "—".to_string()
-            } else {
-                fmt_int(r.btc_sats)
-            };
-            Row::new(vec![
-                Cell::from(Span::styled(r.month.clone(), Style::default().fg(MUTED))),
-                cell_r(v, Style::default().fg(TEXT)),
-                cell_r(st, Style::default().fg(ACCENT)),
-            ])
-        })
-        .collect();
-    let table = Table::new(
-        rows,
-        [
+    let full = area.height >= 31;
+    if full {
+        let rows = Layout::vertical([
+            Constraint::Length(24),
+            Constraint::Length(1),
+            Constraint::Min(6),
+        ])
+        .split(area);
+        let cols =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(rows[0]);
+        let left = Layout::vertical([
             Constraint::Length(9),
-            Constraint::Length(18),
-            Constraint::Length(14),
-        ],
-    )
-    .header(hdr(&[
-        ("Mês", false),
-        ("Patrimônio (R$)", true),
-        ("Sats", true),
-    ]))
-    .block(panel_block("Evolução mensal · 12 meses"));
-    f.render_widget(table, cols[1]);
+            Constraint::Length(1),
+            Constraint::Length(7),
+            Constraint::Length(1),
+            Constraint::Length(6),
+        ])
+        .split(cols[0]);
+        let right = Layout::vertical([
+            Constraint::Length(8),
+            Constraint::Length(1),
+            Constraint::Length(8),
+            Constraint::Length(1),
+            Constraint::Length(6),
+        ])
+        .split(cols[1]);
+        draw_card(f, left[0], &pat_title, &pat_rows);
+        draw_card(f, right[0], "◔ Sua máxima histórica", &ath_rows);
+        draw_card(
+            f,
+            left[2],
+            &format!("Taxa de queima · {}", app.report_month),
+            &burn_rows,
+        );
+        draw_card(f, right[2], "▤ Seu stack", &stack_rows);
+        draw_card(f, left[4], "Preços simulados", &sim_rows);
+        draw_card(f, right[4], "Estatísticas", &stats_rows);
+        draw_card(f, rows[2], "Indicadores · mercado BTC", &ind_rows);
+    } else {
+        // terminal baixo: grade compacta com os 6 cards principais
+        let cols =
+            Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(area);
+        let left = Layout::vertical([
+            Constraint::Percentage(36),
+            Constraint::Percentage(32),
+            Constraint::Percentage(32),
+        ])
+        .split(cols[0]);
+        let right = Layout::vertical([
+            Constraint::Percentage(36),
+            Constraint::Percentage(32),
+            Constraint::Percentage(32),
+        ])
+        .split(cols[1]);
+        draw_card(f, left[0], &pat_title, &pat_rows);
+        draw_card(f, right[0], "◔ Sua máxima histórica", &ath_rows);
+        draw_card(
+            f,
+            left[1],
+            &format!("Taxa de queima · {}", app.report_month),
+            &burn_rows,
+        );
+        draw_card(f, right[1], "▤ Seu stack", &stack_rows);
+        draw_card(f, left[2], "Preços simulados", &sim_rows);
+        draw_card(f, right[2], "Estatísticas", &stats_rows);
+    }
+}
+
+fn draw_reports_fluxo(f: &mut Frame, app: &mut App, area: Rect) {
+    let table_area = if area.height >= 16 {
+        let parts = Layout::vertical([Constraint::Length(7), Constraint::Min(6)]).split(area);
+        let top = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)])
+            .split(parts[0]);
+        let burn_rows: Vec<(String, String, Option<Color>)> =
+            if let Ok(b) = report::burn_rate(app.conn, &app.report_month) {
+                let proj = match b.projected_cents {
+                    Some(p) => db::fmt_brl(p),
+                    None => "a partir do dia 5".into(),
+                };
+                vec![
+                    ("Gasto até agora".into(), db::fmt_brl(b.spent_cents), None),
+                    (
+                        "Gasto médio diário".into(),
+                        db::fmt_brl(b.avg_daily_cents),
+                        None,
+                    ),
+                    ("Projeção fim do mês".into(), proj, None),
+                    (
+                        "Mediana mensal (12m)".into(),
+                        db::fmt_brl(b.median_cents),
+                        None,
+                    ),
+                    (
+                        "vs mediana".into(),
+                        b.vs_median_pct
+                            .map(|v| format!("{v:+.1}%"))
+                            .unwrap_or_else(|| "—".into()),
+                        b.vs_median_pct.map(|v| if v >= 0.0 { RED } else { GREEN }),
+                    ),
+                ]
+            } else {
+                vec![("Taxa de queima".into(), "—".into(), Some(DIM))]
+            };
+        let fv_rows: Vec<(String, String, Option<Color>)> =
+            if let Ok(fv) = report::fixed_vs_variable(app.conn, &app.report_month) {
+                let total = (fv.fixed_cents + fv.variable_cents).max(1);
+                vec![
+                    (
+                        "Fixas".into(),
+                        format!(
+                            "{} ({:.0}%)",
+                            db::fmt_brl(fv.fixed_cents),
+                            fv.fixed_cents as f64 / total as f64 * 100.0
+                        ),
+                        None,
+                    ),
+                    (
+                        "Variáveis".into(),
+                        format!(
+                            "{} ({:.0}%)",
+                            db::fmt_brl(fv.variable_cents),
+                            fv.variable_cents as f64 / total as f64 * 100.0
+                        ),
+                        None,
+                    ),
+                    (
+                        "Total".into(),
+                        db::fmt_brl(fv.fixed_cents + fv.variable_cents),
+                        Some(ACCENT),
+                    ),
+                ]
+            } else {
+                vec![("Fixas vs variáveis".into(), "—".into(), Some(DIM))]
+            };
+        draw_card(
+            f,
+            top[0],
+            &format!("Taxa de queima · {}", app.report_month),
+            &burn_rows,
+        );
+        draw_card(
+            f,
+            top[1],
+            &format!("Fixas vs variáveis · {}", app.report_month),
+            &fv_rows,
+        );
+        parts[1]
+    } else {
+        area
+    };
+    draw_reports_monthly(f, app, table_area);
 }
 
 fn draw_reports_monthly(f: &mut Frame, app: &mut App, area: Rect) {
@@ -4352,7 +4520,10 @@ fn draw_reports_monthly(f: &mut Frame, app: &mut App, area: Rect) {
             } else {
                 db::fmt_brl(m.total_cents)
             };
-            let color_m = m.pct_prev_month.map(|x| if x >= 0.0 { GREEN } else { RED }).unwrap_or(DIM);
+            let color_m = m
+                .pct_prev_month
+                .map(|x| if x >= 0.0 { GREEN } else { RED })
+                .unwrap_or(DIM);
             Row::new(vec![
                 Cell::from(Span::styled(m.month.clone(), Style::default().fg(MUTED))),
                 cell_r(total, Style::default().fg(TEXT)),
@@ -4370,15 +4541,15 @@ fn draw_reports_monthly(f: &mut Frame, app: &mut App, area: Rect) {
     let table = Table::new(
         rows,
         [
-            Constraint::Length(8),
-            Constraint::Length(14),
             Constraint::Length(7),
-            Constraint::Length(7),
-            Constraint::Length(11),
-            Constraint::Length(11),
+            Constraint::Length(12),
+            Constraint::Length(6),
+            Constraint::Length(6),
+            Constraint::Length(9),
             Constraint::Length(9),
             Constraint::Length(8),
             Constraint::Length(8),
+            Constraint::Length(6),
             Constraint::Length(8),
         ],
     )
@@ -4391,7 +4562,7 @@ fn draw_reports_monthly(f: &mut Frame, app: &mut App, area: Rect) {
         ("Despesas", true),
         ("BTC comp", true),
         ("BTC vend", true),
-        ("Renda BTC", true),
+        ("Renda", true),
         ("Desp BTC", true),
     ]))
     .block(panel_block("Totais mensais · 12 meses"));
@@ -4405,75 +4576,8 @@ fn draw_reports_categories(
     mr: &report::MonthReport,
     _price: f64,
 ) {
-    let chunks = Layout::vertical([Constraint::Length(6), Constraint::Min(3)]).split(area);
-    let br = report::burn_rate(app.conn, &app.report_month).ok();
-    let fv = report::fixed_vs_variable(app.conn, &app.report_month).ok();
-    let excluded = db::excluded_categories(app.conn).unwrap_or_default();
-    let mut lines: Vec<Line> = Vec::new();
-    if let Some(b) = &br {
-        lines.push(Line::from(vec![
-            Span::styled("Burn rate  ", Style::default().fg(MUTED)),
-            Span::styled(
-                format!("gasto {} em {} dias", db::fmt_brl(b.spent_cents), b.days_elapsed),
-                Style::default().fg(TEXT),
-            ),
-            Span::styled(
-                format!("  ·  média diária {}", db::fmt_brl(b.avg_daily_cents)),
-                Style::default().fg(MUTED),
-            ),
-        ]));
-        let proj = b
-            .projected_cents
-            .map(db::fmt_brl)
-            .unwrap_or_else(|| "—".to_string());
-        let vs = b
-            .vs_median_pct
-            .map(|x| format!(" ({:+.1}% vs mediana)", x))
-            .unwrap_or_default();
-        lines.push(Line::from(vec![
-            Span::styled("           ", Style::default().fg(MUTED)),
-            Span::styled(
-                format!(
-                    "projeção fim do mês {}  ·  mediana 12m {}{}",
-                    proj,
-                    db::fmt_brl(b.median_cents),
-                    vs
-                ),
-                Style::default().fg(MUTED),
-            ),
-        ]));
-    }
-    if let Some(f) = &fv {
-        let total = (f.fixed_cents + f.variable_cents).max(1);
-        lines.push(Line::from(vec![
-            Span::styled("Fixas vs variáveis  ", Style::default().fg(MUTED)),
-            Span::styled(
-                format!("fixas {} ({:.0}%)", db::fmt_brl(f.fixed_cents), f.fixed_cents as f64 / total as f64 * 100.0),
-                Style::default().fg(TEXT),
-            ),
-            Span::styled(" · ", Style::default().fg(DIM)),
-            Span::styled(
-                format!(
-                    "variáveis {} ({:.0}%)",
-                    db::fmt_brl(f.variable_cents),
-                    f.variable_cents as f64 / total as f64 * 100.0
-                ),
-                Style::default().fg(TEXT),
-            ),
-        ]));
-    }
-    if !excluded.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!("Categorias excluídas dos analytics: {}", excluded.join(", ")),
-            Style::default().fg(DIM),
-        )));
-    }
-    let head_block = panel_block(&format!("Burn rate · {}", app.report_month));
-    let head_inner = head_block.inner(chunks[0]);
-    f.render_widget(head_block, chunks[0]);
-    f.render_widget(Paragraph::new(lines), head_inner);
-
-    let cols = Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(chunks[1]);
+    let cols =
+        Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).split(area);
     // despesas
     if mr.by_category.is_empty() {
         let p = Paragraph::new(Span::styled("Sem despesas.", Style::default().fg(MUTED)))
@@ -4497,16 +4601,27 @@ fn draw_reports_categories(
             .collect();
         let table = Table::new(
             rows,
-            [Constraint::Min(12), Constraint::Length(13), Constraint::Length(4)],
+            [
+                Constraint::Min(12),
+                Constraint::Length(13),
+                Constraint::Length(4),
+            ],
         )
         .header(hdr(&[("Despesas", false), ("Valor", true), ("%", true)]))
-        .block(panel_block("Despesas"));
+        .block(panel_block(&format!(
+            "Despesas · {} · {}",
+            mr.month,
+            db::fmt_brl(mr.expense_cents)
+        )));
         f.render_widget(table, cols[0]);
     }
     // receitas
     if mr.income_by_category.is_empty() {
-        let p = Paragraph::new(Span::styled("Sem receitas em reais.", Style::default().fg(MUTED)))
-            .block(panel_block("Receitas por categoria"));
+        let p = Paragraph::new(Span::styled(
+            "Sem receitas em reais.",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("Receitas por categoria"));
         f.render_widget(p, cols[1]);
     } else {
         let total = mr.income_cents.max(1);
@@ -4526,12 +4641,86 @@ fn draw_reports_categories(
             .collect();
         let table = Table::new(
             rows,
-            [Constraint::Min(12), Constraint::Length(13), Constraint::Length(4)],
+            [
+                Constraint::Min(12),
+                Constraint::Length(13),
+                Constraint::Length(4),
+            ],
         )
         .header(hdr(&[("Receitas", false), ("Valor", true), ("%", true)]))
-        .block(panel_block("Receitas"));
+        .block(panel_block(&format!(
+            "Receitas · {} · {}",
+            mr.month,
+            db::fmt_brl(mr.income_cents)
+        )));
         f.render_widget(table, cols[1]);
     }
+}
+
+fn draw_reports_indicadores(f: &mut Frame, app: &mut App, area: Rect) {
+    let inds = report::indicators(app.conn);
+    let chunks = Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).split(area);
+    let rows: Vec<Row> = inds
+        .iter()
+        .map(|ind| {
+            let color = if ind.available {
+                indicator_color(&ind.zone)
+            } else {
+                DIM
+            };
+            Row::new(vec![
+                Cell::from(Span::styled(
+                    ind.name.to_string(),
+                    Style::default().fg(if ind.available { TEXT } else { MUTED }),
+                )),
+                cell_r(
+                    ind.value.clone(),
+                    Style::default().fg(color).add_modifier(Modifier::BOLD),
+                ),
+                Cell::from(Span::styled(
+                    ind.zone.clone(),
+                    Style::default().fg(if ind.available { MUTED } else { DIM }),
+                )),
+                Cell::from(Span::styled(
+                    trunc(&ind.detail, 48),
+                    Style::default().fg(DIM),
+                )),
+            ])
+        })
+        .collect();
+    let table = Table::new(
+        rows,
+        [
+            Constraint::Length(18),
+            Constraint::Length(14),
+            Constraint::Length(20),
+            Constraint::Min(20),
+        ],
+    )
+    .header(hdr(&[
+        ("Indicador", false),
+        ("Valor", true),
+        ("Leitura", false),
+        ("Regra / observação", false),
+    ]))
+    .block(panel_block(
+        "Indicadores do mercado BTC · calculados da série diária de preços",
+    ));
+    f.render_widget(table, chunks[0]);
+    let note = panel_block("observação");
+    let inner = note.inner(chunks[1]);
+    f.render_widget(note, chunks[1]);
+    let txt = vec![
+        Line::from(Span::styled(
+            "Indicadores de razão (Mayer, 200W MA, RSI, Pi Cycle, Puell) usam a série de preços diários; ATH do BTC usa o histórico de preços; Power Law usa USD (câmbio fx).",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "Rainbow, Medo & Ganância e Dominância BTC dependem de busca online opt-in (fase R11) — ainda sem cache.",
+            Style::default().fg(DIM),
+        )),
+    ];
+    f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
 }
 
 fn draw_reports_sats(f: &mut Frame, app: &mut App, area: Rect) {
@@ -4596,7 +4785,7 @@ fn draw_reports_evolution(f: &mut Frame, app: &mut App, area: Rect) {
     } else {
         format!("{n} meses")
     };
-    let mut title = format!("Evolução do patrimônio · {period_lbl} (R$)");
+    let mut title = format!("Patrimônio · evolução · {period_lbl} (R$)");
     if known.len() >= 2 {
         let first = known[0].1;
         let last = known[known.len() - 1].1;
@@ -4664,9 +4853,7 @@ fn draw_reports_evolution(f: &mut Frame, app: &mut App, area: Rect) {
         }
         lines.push(Line::from(l2));
     }
-    let stats_block = panel_block(&format!(
-        "resumo do período · t alterna 6 / 12 / 24 / 60 meses"
-    ));
+    let stats_block = panel_block("resumo do período · t alterna 6 / 12 / 24 / 60 meses");
     let inner = stats_block.inner(chunks[1]);
     f.render_widget(stats_block, chunks[1]);
     f.render_widget(Paragraph::new(lines), inner);

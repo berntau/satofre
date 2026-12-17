@@ -98,8 +98,10 @@ Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao 
 Em terminais com pelo menos 110 colunas há um **menu lateral fixo** à esquerda com a marca
 `₿ satofre`, as 6 abas (a ativa destacada em laranja), o selo `● oculto`, o indicador do MCP
 (`MCP ● on :5200` / `MCP ○ off (m)`) e a versão. Em terminais mais estreitos o menu vira abas
-horizontais no topo. O topo da área principal mostra o caminho da aba atual (`› Transações`) e o
-rodapé mostra as teclas contextuais, mensagens e `? ajuda`.
+horizontais no topo. O topo da área principal mostra o título da página (`▌ ▦ TRANSAÇÕES`) e, à
+direita, uma faixa de cotações com `BTC/BRL` + variação do último preço cadastrado, `USD/BRL`
+(câmbio `fx`) e `BTC/USD` (quando há espaço). O rodapé mostra as teclas contextuais, mensagens e
+`? ajuda`.
 
 **Tela inicial (dashboard):** ao abrir a TUI aparece um dashboard no estilo LazyVim: logotipo
 grande `SATOFRE` em blocos, legenda `finanças pessoais em sats`, menu com ícones e atalhos à
@@ -188,24 +190,33 @@ cadastrado em `satofre price`.
 
 ### Relatórios (aba 6)
 
-Cinco páginas navegáveis com `←`/`→` (`h`/`l`), `PgUp`/`PgDn` ou clique no topo
-(`Relatórios › página`). Tudo calculado localmente a partir das transações, preços e snapshots:
+Seis abas navegáveis com `←`/`→` (`h`/`l`), `PgUp`/`PgDn` ou clique no topo:
+**Resumo · Patrimônio · Fluxo · Sats · Categorias · Indicadores**. O mês de referência é trocado
+com `[` / `]`. Tudo calculado localmente a partir de transações, preços e snapshots:
 
-- **Resumo**: patrimônio hoje (R$, sats e USD), contas/BTC/ativos, máxima histórica (ATH) com
-  maior drawdown, dias submerso e preço do BTC para voltar ao ATH, stack máximo com % do supply,
-  mês selecionado (`[`/`]`) com receitas/despesas/sobra/BTC/resultado/stack, estatísticas
-  (mediana de despesas 12m + YoY, mediana em sats, cobertura), despesas por categoria e
-  **gráfico de evolução de 12 meses** com eixos, escala em R$, variação % e tabela dos últimos
-  6 meses
-- **Mensal**: patrimônio, % vs mês anterior e vs ano anterior, receitas, despesas, BTC
-  comprado/vendido/renda/despesas nos últimos 12 meses
-- **Categorias**: despesas e receitas por categoria, burn rate (gastou até agora, média diária,
-  projeção de fechamento, mediana 12m) e fixas vs variáveis
-- **Sats**: ganhos e gastos em sats por mês (fiat convertido pelo preço da data), compras,
-  vendas e stack velocity
-- **Evolução**: gráfico de linha com eixos e rótulos para 6/12/24/60 meses (`t` troca o
+- **Resumo**: grade de cards no estilo painel — *Patrimônio* (total em BTC/sats, R$, USD, BTC,
+  preço do BTC, contas, ativos, % em BTC), *Sua máxima histórica* (ATH, data, diferença atual,
+  maior queda e data, dias submerso, preço BTC p/ ATH), *Seu stack* (atual, % do supply, ranking,
+  máximo/data/queda), *Estatísticas* (mediana de despesas 12m, mediana em sats, cobertura, YoY),
+  *Taxa de queima* (gasto até agora, média diária, projeção, mediana 12m, vs mediana), *Preços
+  simulados* (50%, 75%, 150%, 200% do preço atual) e *Indicadores* (resumo dos indicadores locais).
+  Em terminais baixos a grade compacta mostra os 6 cards principais.
+- **Patrimônio**: gráfico de linha com eixos e rótulos para 6/12/24/60 meses (`t` troca o
   período; `[`/`]` ancora o mês final), meses sem dado viram lacunas em vez de interpolar, e
   resumo de mín/máx/variação/média do período
+- **Fluxo**: cards de *Taxa de queima* e *Fixas vs variáveis* do mês + tabela *Totais mensais*
+  dos últimos 12 meses (patrimônio, % vs mês/ano anterior, receitas, despesas, BTC comprado,
+  vendido, renda e despesas em BTC)
+- **Sats**: ganhos e gastos em sats por mês (fiat convertido pelo preço da data), compras,
+  vendas e stack velocity
+- **Categorias**: despesas e receitas por categoria no mês selecionado
+- **Indicadores**: indicadores macro do BTC calculados da série diária de preços (`prices`) —
+  Mayer Multiple (preço ÷ SMA 200d), 200W MA Multiple (SMA 1400d), RSI mensal 14M (Wilder),
+  Pi Cycle Top (SMA 111d ÷ 2×SMA 350d), Power Law (desvio do fair value em USD), BTC ATH
+  Drawdown (queda desde o ATH de preço e dias) e Puell Multiple (emissão diária ÷ média 365d).
+  Cada linha mostra valor, leitura e regra/observação; quando falta histórico aparece
+  "precisa de X preços diários (tem N)". Rainbow Chart, Medo & Ganância e Dominância BTC
+  aparecem como pendentes de busca online opt-in (fase R11).
 
 ## Modelo de dados (SQLite)
 
