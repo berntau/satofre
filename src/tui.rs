@@ -231,6 +231,10 @@ struct App<'a> {
     tab: usize,
     focus: Focus,
     sidebar_visible: bool,
+    home: bool,
+    home_sel: usize,
+    home_hits: Vec<Rect>,
+    home_hit: Option<Rect>,
     sel: usize,
     offset: usize,
     accounts: Vec<db::AccountBalance>,
@@ -284,6 +288,10 @@ impl<'a> App<'a> {
             tab: 0,
             focus: Focus::Main,
             sidebar_visible: false,
+            home: true,
+            home_sel: 0,
+            home_hits: Vec::new(),
+            home_hit: None,
             sel: 0,
             offset: 0,
             accounts: vec![],
@@ -399,6 +407,18 @@ impl<'a> App<'a> {
         self.tab = t;
         self.sel = 0;
         self.offset = 0;
+    }
+
+    fn open_tab(&mut self, t: usize) {
+        self.home = false;
+        self.set_tab(t);
+        self.focus = Focus::Main;
+    }
+
+    fn go_home(&mut self) {
+        self.home = true;
+        self.home_sel = 0;
+        self.focus = Focus::Main;
     }
 
     fn move_sel(&mut self, delta: isize) {
@@ -720,7 +740,11 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &
                         break;
                     }
                 }
-                Event::Mouse(m) => handle_mouse(app, m)?,
+                Event::Mouse(m) => {
+                    if handle_mouse(app, m)? {
+                        break;
+                    }
+                }
                 _ => {}
             }
         }
@@ -744,7 +768,27 @@ fn rect_contains(r: &Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
 }
 
-fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
+fn home_items_len() -> usize {
+    8
+}
+
+/// Executa a ação de um item da tela inicial. Retorna true se deve sair.
+fn activate_home_item(app: &mut App, idx: usize) -> bool {
+    match idx {
+        0..=5 => {
+            app.open_tab(idx);
+            false
+        }
+        6 => {
+            app.show_help = true;
+            app.help_scroll = 0;
+            false
+        }
+        _ => true,
+    }
+}
+
+fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<bool> {
     if app.show_help {
         match m.kind {
             MouseEventKind::ScrollDown => {
@@ -755,21 +799,49 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
             }
             _ => {}
         }
-        return Ok(());
+        return Ok(false);
+    }
+    if app.home {
+        let n = home_items_len();
+        match m.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(i) = app
+                    .home_hits
+                    .iter()
+                    .position(|r| rect_contains(r, m.column, m.row))
+                {
+                    app.home_sel = i;
+                    return Ok(activate_home_item(app, i));
+                }
+            }
+            MouseEventKind::ScrollDown => {
+                app.home_sel = (app.home_sel + 1) % n;
+            }
+            MouseEventKind::ScrollUp => {
+                app.home_sel = (app.home_sel + n - 1) % n;
+            }
+            _ => {}
+        }
+        return Ok(false);
     }
     if !matches!(app.mode, Mode::Normal) {
-        return Ok(());
+        return Ok(false);
     }
     match m.kind {
         MouseEventKind::Down(MouseButton::Left) => {
+            if let Some(r) = app.home_hit {
+                if rect_contains(&r, m.column, m.row) {
+                    app.go_home();
+                    return Ok(false);
+                }
+            }
             if let Some(i) = app
                 .tab_hits
                 .iter()
                 .position(|r| rect_contains(r, m.column, m.row))
             {
-                app.set_tab(i);
-                app.focus = Focus::Main;
-                return Ok(());
+                app.open_tab(i);
+                return Ok(false);
             }
             if let Some(i) = app
                 .page_hits
@@ -778,7 +850,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
             {
                 app.report_page = i;
                 app.focus = Focus::Main;
-                return Ok(());
+                return Ok(false);
             }
             if let Some(area) = app.list_area {
                 // linha 0 é a borda superior, linha 1 é o cabeçalho da tabela
@@ -807,7 +879,7 @@ fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<()> {
         }
         _ => {}
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Teclas com foco no menu lateral. Retorna true para sair.
@@ -829,14 +901,37 @@ fn handle_sidebar_key(app: &mut App, code: KeyCode) -> Result<bool> {
             app.reload()?;
             app.message = Some("recarregado".into());
         }
+        KeyCode::Char('0') => app.go_home(),
         KeyCode::Char(c @ '1'..='6') => {
-            app.set_tab((c as u8 - b'1') as usize);
-            app.focus = Focus::Main;
+            app.open_tab((c as u8 - b'1') as usize);
         }
-        KeyCode::Down | KeyCode::Char('j') => app.set_tab((app.tab + 1) % 6),
-        KeyCode::Up | KeyCode::Char('k') => app.set_tab((app.tab + 5) % 6),
-        KeyCode::Home | KeyCode::Char('g') => app.set_tab(0),
-        KeyCode::End | KeyCode::Char('G') => app.set_tab(5),
+        // menu lateral: 0=Início, 1..6=abas
+        KeyCode::Down | KeyCode::Char('j') => {
+            let cur = app.tab + 1;
+            if cur < 6 {
+                app.home = false;
+                app.set_tab(cur);
+                app.focus = Focus::Sidebar;
+            } else {
+                app.go_home();
+            }
+        }
+        KeyCode::Up | KeyCode::Char('k') => {
+            let cur = app.tab + 1;
+            if cur > 1 {
+                app.home = false;
+                app.set_tab(cur - 2);
+                app.focus = Focus::Sidebar;
+            } else {
+                app.go_home();
+            }
+        }
+        KeyCode::Home | KeyCode::Char('g') => app.go_home(),
+        KeyCode::End | KeyCode::Char('G') => {
+            app.home = false;
+            app.set_tab(5);
+            app.focus = Focus::Sidebar;
+        }
         KeyCode::Enter
         | KeyCode::Right
         | KeyCode::Char('l')
@@ -844,6 +939,37 @@ fn handle_sidebar_key(app: &mut App, code: KeyCode) -> Result<bool> {
         | KeyCode::BackTab
         | KeyCode::Esc => {
             app.focus = Focus::Main;
+        }
+        _ => {}
+    }
+    Ok(false)
+}
+
+fn handle_home_key(app: &mut App, code: KeyCode) -> Result<bool> {
+    let n = home_items_len();
+    match code {
+        KeyCode::Char('q') => return Ok(true),
+        KeyCode::Char('?') => {
+            app.show_help = true;
+            app.help_scroll = 0;
+        }
+        KeyCode::Char('o') => {
+            app.hide_values = !app.hide_values;
+        }
+        KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('r') => {
+            app.reload()?;
+        }
+        KeyCode::Char('0') => {}
+        KeyCode::Char(c @ '1'..='6') => {
+            app.open_tab((c as u8 - b'1') as usize);
+        }
+        KeyCode::Down | KeyCode::Char('j') => app.home_sel = (app.home_sel + 1) % n,
+        KeyCode::Up | KeyCode::Char('k') => app.home_sel = (app.home_sel + n - 1) % n,
+        KeyCode::Home | KeyCode::Char('g') => app.home_sel = 0,
+        KeyCode::End | KeyCode::Char('G') => app.home_sel = n - 1,
+        KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') | KeyCode::Tab => {
+            return Ok(activate_home_item(app, app.home_sel));
         }
         _ => {}
     }
@@ -881,6 +1007,9 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             _ => {}
         }
         return Ok(false);
+    }
+    if app.home {
+        return handle_home_key(app, k.code);
     }
     let mode = std::mem::replace(&mut app.mode, Mode::Normal);
     match mode {
@@ -981,9 +1110,9 @@ fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     app.evo_months = PERIODS[(idx + 1) % PERIODS.len()];
                     app.message = Some(format!("período do gráfico: {} meses", app.evo_months));
                 }
+                KeyCode::Char('0') => app.go_home(),
                 KeyCode::Char(c @ '1'..='6') => {
-                    app.set_tab((c as u8 - b'1') as usize);
-                    app.focus = Focus::Main;
+                    app.open_tab((c as u8 - b'1') as usize);
                 }
                 KeyCode::Down | KeyCode::Char('j') => app.move_sel(1),
                 KeyCode::Up | KeyCode::Char('k') => app.move_sel(-1),
@@ -2042,6 +2171,36 @@ const TEXT: Color = Color::Rgb(230, 237, 243);
 const DIM: Color = Color::Rgb(72, 79, 88);
 const SELBG: Color = Color::Rgb(48, 54, 61);
 
+// Ícones Nerd Font (Font Awesome) usados no menu lateral, na tela inicial e no topo.
+const ICON_HOME: &str = "\u{f015}";
+const ICON_RESUMO: &str = "\u{f200}";
+const ICON_TX: &str = "\u{f0ec}";
+const ICON_FIXOS: &str = "\u{f073}";
+const ICON_ATIVOS: &str = "\u{f0b1}";
+const ICON_PRECO: &str = "\u{f15a}";
+const ICON_RELATORIOS: &str = "\u{f201}";
+const ICON_HELP: &str = "\u{f128}";
+const ICON_QUIT: &str = "\u{f08b}";
+const ICON_BOLT: &str = "\u{f0e7}";
+const TAB_ICONS: [&str; 6] = [
+    ICON_RESUMO,
+    ICON_TX,
+    ICON_FIXOS,
+    ICON_ATIVOS,
+    ICON_PRECO,
+    ICON_RELATORIOS,
+];
+
+// Logotipo em blocos (estilo ANSI Shadow, 6 linhas x 64 colunas)
+const LOGO_LINES: [&str; 6] = [
+    "███████╗  █████╗  ████████╗  ██████╗  ███████╗ ██████╗  ███████╗",
+    "██╔════╝ ██╔══██╗ ╚══██╔══╝ ██╔═══██╗ ██╔════╝ ██╔══██╗ ██╔════╝",
+    "╚█████╗  ███████║    ██║    ██║   ██║ █████╗   ██████╔╝ █████╗  ",
+    " ╚═══██╗ ██╔══██║    ██║    ██║   ██║ ██╔══╝   ██╔══██╗ ██╔══╝  ",
+    "███████║ ██║  ██║    ██║    ╚██████╔╝ ██║      ██║  ██║ ███████╗",
+    "╚══════╝ ╚═╝  ╚═╝    ╚═╝     ╚═════╝  ╚═╝      ╚═╝  ╚═╝ ╚══════╝",
+];
+
 fn v_brl(hide: bool, cents: i64) -> String {
     if hide { "••••••".to_string() } else { db::fmt_brl(cents) }
 }
@@ -2123,6 +2282,179 @@ fn sidebar_width(width: u16) -> u16 {
     }
 }
 
+
+fn home_logo_line(line: &str) -> Line<'static> {
+    let total = line.chars().count().max(1) as f64;
+    let spans: Vec<Span> = line
+        .chars()
+        .enumerate()
+        .map(|(i, ch)| {
+            let t = (i as f64 / (total - 1.0).max(1.0)).clamp(0.0, 1.0);
+            // gradiente: laranja claro (esquerda) → laranja bitcoin (direita)
+            let r = (255.0 + (247.0 - 255.0) * t).round() as u8;
+            let g = (205.0 + (147.0 - 205.0) * t).round() as u8;
+            let b = (120.0 + (26.0 - 120.0) * t).round() as u8;
+            Span::styled(
+                ch.to_string(),
+                Style::default()
+                    .fg(Color::Rgb(r, g, b))
+                    .add_modifier(Modifier::BOLD),
+            )
+        })
+        .collect();
+    Line::from(spans)
+}
+
+fn home_menu_line(
+    icon: &str,
+    label: &str,
+    key: &str,
+    selected: bool,
+    width: usize,
+) -> Line<'static> {
+    let used = 2 + 1 + 2 + label.chars().count() + key.chars().count() + 2;
+    let gap = width.saturating_sub(used).max(1);
+    let label_style = if selected {
+        Style::default().fg(TEXT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(MUTED)
+    };
+    Line::from(vec![
+        Span::raw("  "),
+        Span::styled(
+            icon.to_string(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(label.to_string(), label_style),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(
+            key.to_string(),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+    ])
+}
+
+fn draw_home(f: &mut Frame, app: &mut App, area: Rect) {
+    f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
+    let items: [(&str, &str, &str); 8] = [
+        (ICON_RESUMO, "Resumo", "1"),
+        (ICON_TX, "Transações", "2"),
+        (ICON_FIXOS, "Fixos", "3"),
+        (ICON_ATIVOS, "Ativos", "4"),
+        (ICON_PRECO, "Preço Médio", "5"),
+        (ICON_RELATORIOS, "Relatórios", "6"),
+        (ICON_HELP, "Ajuda", "?"),
+        (ICON_QUIT, "Sair", "q"),
+    ];
+    let show_logo = area.width >= 70 && area.height >= 20;
+    let logo_h: u16 = if show_logo { 6 } else { 1 };
+    let block_h: u16 = logo_h + 1 + 2 + 8 + 2 + 1;
+    let v = Layout::vertical([
+        Constraint::Min(0),
+        Constraint::Length(block_h),
+        Constraint::Min(0),
+    ])
+    .split(area);
+    let mut y = v[1].y;
+
+    if show_logo {
+        for line in LOGO_LINES.iter() {
+            f.render_widget(
+                Paragraph::new(home_logo_line(line)).alignment(Alignment::Center),
+                Rect::new(area.x, y, area.width, 1),
+            );
+            y += 1;
+        }
+    } else {
+        let brand = Line::from(vec![
+            Span::styled(
+                "₿ ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                "satofre",
+                Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
+            ),
+        ]);
+        f.render_widget(
+            Paragraph::new(brand).alignment(Alignment::Center),
+            Rect::new(area.x, y, area.width, 1),
+        );
+        y += 1;
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            "finanças pessoais em sats",
+            Style::default().fg(MUTED),
+        )))
+        .alignment(Alignment::Center),
+        Rect::new(area.x, y, area.width, 1),
+    );
+    y += 1 + 2;
+
+    let menu_w = area.width.saturating_sub(4).min(46).max(24);
+    let menu_x = area.x + (area.width.saturating_sub(menu_w)) / 2;
+    for (i, (icon, label, key)) in items.iter().enumerate() {
+        let row_y = y + i as u16;
+        let row = Rect::new(menu_x, row_y, menu_w, 1);
+        app.home_hits.push(Rect::new(
+            menu_x.saturating_sub(2),
+            row_y,
+            menu_w + 4,
+            1,
+        ));
+        let selected = i == app.home_sel;
+        let p = Paragraph::new(home_menu_line(icon, label, key, selected, menu_w as usize));
+        let p = if selected {
+            p.style(Style::default().bg(SELBG))
+        } else {
+            p
+        };
+        f.render_widget(p, row);
+    }
+    y += 8 + 2;
+
+    let mut status: Vec<Span> = vec![
+        Span::styled(
+            format!("{ICON_BOLT} "),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("satofre v{}", env!("CARGO_PKG_VERSION")),
+            Style::default().fg(MUTED),
+        ),
+        Span::styled("  ·  ", Style::default().fg(DIM)),
+        Span::styled(
+            format!("{} transações", app.txs.len()),
+            Style::default().fg(MUTED),
+        ),
+        Span::styled("  ·  ", Style::default().fg(DIM)),
+    ];
+    if app.mcp_running {
+        status.push(Span::styled(
+            format!("MCP ● on :{}", app.mcp_port),
+            Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+        ));
+    } else {
+        status.push(Span::styled(
+            "MCP ○ off (m)".to_string(),
+            Style::default().fg(DIM),
+        ));
+    }
+    if app.hide_values {
+        status.push(Span::styled(
+            "  ·  ● oculto",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    }
+    f.render_widget(
+        Paragraph::new(Line::from(status)).alignment(Alignment::Center),
+        Rect::new(area.x, y, area.width, 1),
+    );
+}
+
 fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
     let border_col = if app.focus == Focus::Sidebar {
         ACCENT
@@ -2144,7 +2476,7 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         Constraint::Length(2),
         Constraint::Length(1),
         Constraint::Length(1),
-        Constraint::Length(6),
+        Constraint::Length(7),
         Constraint::Min(0),
         Constraint::Length(4),
     ])
@@ -2172,22 +2504,29 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         chunks[1],
     );
 
-    // menu vertical
+    // menu vertical: 0 Início + 6 abas com ícones (estilo LazyVim)
     let names = [
-        "Resumo",
-        "Transações",
-        "Fixos",
-        "Ativos",
-        "Preço Médio",
-        "Relatórios",
+        (ICON_HOME, "Início"),
+        (TAB_ICONS[0], "Resumo"),
+        (TAB_ICONS[1], "Transações"),
+        (TAB_ICONS[2], "Fixos"),
+        (TAB_ICONS[3], "Ativos"),
+        (TAB_ICONS[4], "Preço Médio"),
+        (TAB_ICONS[5], "Relatórios"),
     ];
-    for (i, name) in names.iter().enumerate() {
-        let y = chunks[3].y + i as u16;
-        // clique em qualquer ponto da linha (inclusive borda/padding) seleciona a aba
-        app.tab_hits.push(Rect::new(area.x, y, area.width, 1));
+    for (menu_idx, (icon, name)) in names.iter().enumerate() {
+        let y = chunks[3].y + menu_idx as u16;
+        // clique em qualquer ponto da linha (inclusive borda/padding)
+        let full_row = Rect::new(area.x, y, area.width, 1);
+        if menu_idx == 0 {
+            app.home_hit = Some(full_row);
+        } else {
+            app.tab_hits.push(full_row);
+        }
         let row = Rect::new(inner.x, y, inner.width, 1);
-        if i == app.tab {
-            let label = format!(" {} {} ", i + 1, name);
+        let active = menu_idx > 0 && menu_idx - 1 == app.tab;
+        if active {
+            let label = format!(" {} {} {}", menu_idx, icon, name);
             let padded = format!("{:<width$}", label, width = inner.width as usize);
             f.render_widget(
                 Paragraph::new(Span::styled(
@@ -2202,8 +2541,12 @@ fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             let line = Line::from(vec![
                 Span::styled(
-                    format!(" {} ", i + 1),
+                    format!(" {} ", menu_idx),
                     Style::default().fg(MUTED).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    format!("{icon} "),
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
                 ),
                 Span::styled(*name, Style::default().fg(MUTED)),
             ]);
@@ -2259,8 +2602,19 @@ fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
     app.tab_hits.clear();
     app.page_hits.clear();
+    app.home_hits.clear();
+    app.home_hit = None;
     app.list_area = None;
     f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
+
+    if app.home {
+        app.sidebar_visible = false;
+        draw_home(f, app, area);
+        if app.show_help {
+            draw_help(f, app);
+        }
+        return;
+    }
 
     let sw = sidebar_width(area.width);
     app.sidebar_visible = sw > 0;
@@ -2295,9 +2649,15 @@ fn draw(f: &mut Frame, app: &mut App) {
         } else {
             Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
         };
+        let icon_style = if app.focus == Focus::Sidebar {
+            Style::default().fg(MUTED)
+        } else {
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+        };
         let left = Line::from(vec![
             Span::raw(" "),
             Span::styled("› ", Style::default().fg(DIM)),
+            Span::styled(format!("{} ", TAB_ICONS[app.tab.min(5)]), icon_style),
             Span::styled(tab_names[app.tab.min(5)], name_style),
         ]);
         f.render_widget(Paragraph::new(left), chunks[0]);
@@ -2625,6 +2985,7 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     ][app.tab.min(5)];
     let mut left: Vec<Line> = Vec::new();
     left.push(help_head("Navegação"));
+    left.push(help_key("0", "tela inicial (dashboard)"));
     left.push(help_key("1–6", "ir direto para a aba"));
     left.push(help_key("Tab/Shift+Tab", "alterna foco: menu ↔ conteúdo"));
     left.push(help_key("Enter / l →", "no menu: abre a aba à direita"));
@@ -2639,10 +3000,12 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     left.push(help_key("o", "modo privacidade (oculta patrimônio)"));
     left.push(help_key("m", "ligar / desligar MCP"));
     left.push(help_key("q / Ctrl+C", "sair"));
-    left.push(Line::from(""));
-    left.push(help_head(&format!("Aba atual · {tab_name}")));
-    for (k, d) in current_tab_help(app) {
-        left.push(help_key(k, d));
+    if !app.home {
+        left.push(Line::from(""));
+        left.push(help_head(&format!("Aba atual · {tab_name}")));
+        for (k, d) in current_tab_help(app) {
+            left.push(help_key(k, d));
+        }
     }
 
     let mut right: Vec<Line> = Vec::new();
@@ -2663,6 +3026,9 @@ fn draw_help(f: &mut Frame, app: &mut App) {
     right.push(help_head("Formulários"));
     right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
     right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
+    right.push(help_head("Tela inicial (0)"));
+    right.push(help_plain("j/k ou ↑↓ escolhe · Enter/→ abre · 1–6 atalho"));
+    right.push(help_plain("? · o · m · r · q também funcionam"));
     right.push(help_head("Mouse"));
     right.push(help_plain("clique no menu lateral (abre a aba) ou nas linhas/páginas"));
     right.push(help_plain("roda do mouse rola as listas"));

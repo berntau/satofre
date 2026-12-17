@@ -101,6 +101,14 @@ Em terminais com pelo menos 110 colunas há um **menu lateral fixo** à esquerda
 horizontais no topo. O topo da área principal mostra o caminho da aba atual (`› Transações`) e o
 rodapé mostra as teclas contextuais, mensagens e `? ajuda`.
 
+**Tela inicial (dashboard):** ao abrir a TUI aparece um dashboard no estilo LazyVim: logotipo
+grande `SATOFRE` em blocos, legenda `finanças pessoais em sats`, menu com ícones e atalhos à
+direita (`1`–`6` abas, `?` ajuda, `q` sair) e uma linha de status (`⚡ satofre v… · N transações ·
+MCP …`). Navegue com `↑`/`↓` (`j`/`k`), abra com `Enter`/`→`/`l` (ou direto por `1`–`6`), use o
+mouse clique/roda e volte para ela a qualquer momento com **`0`**. O item `0 Início` também fica
+no topo do menu lateral. Os ícones usam uma **Nerd Font** (recomendado usar uma no terminal;
+sem ela aparecem como quadradinhos).
+
 **Foco:** com o menu lateral visível, o foco fica no **menu lateral** (borda laranja) ou no
 **conteúdo** à direita. `Tab`/`Shift+Tab` alternam o foco; no menu, `↑`/`↓` (`j`/`k`) mudam de aba
 e `Enter`/`→`/`l` abrem o conteúdo à direita; no conteúdo, `←`/`h` (ou `Esc`, quando não está em
@@ -111,7 +119,9 @@ mostra a dica `Tab menu lateral` / `Tab/→ conteúdo` conforme o foco.
 |---|---|---|
 | `q` / `Ctrl+C` | geral | sair (`Ctrl+C` sai de qualquer tela, inclusive formulários) |
 | `?` | geral | ajuda com todos os atalhos (rolável com `j`/`k`/`PgUp`/`PgDn`; fecha com `?` ou `Esc`) |
+| `0` | geral | voltar para a tela inicial (dashboard) |
 | `1`–`6` | geral | ir direto para a aba no menu lateral: Resumo · Transações · Fixos · Ativos · Preço Médio · Relatórios (foco vai para o conteúdo) |
+| `↑` `↓` / `j` `k` + `Enter` / `→` | tela inicial | escolher item do menu e abrir (ou usar o número/atalho mostrado à direita) |
 | `Tab` / `Shift+Tab` | geral | alternar o foco entre o menu lateral e o conteúdo (sem menu lateral: próxima / anterior aba) |
 | `Enter` / `→` / `l` | menu lateral | abrir a aba selecionada à direita (foco no conteúdo) |
 | `←` `→` / `h` `l` | conteúdo | `←`/`h` volta ao menu lateral; em Relatórios: página anterior/próxima (na 1ª página `←` volta ao menu); dentro de um perfil: volta aos perfis |
