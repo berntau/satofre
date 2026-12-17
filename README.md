@@ -471,7 +471,35 @@ Estrutura alvo das abas:
 ## Estrutura
 
 ```
-src/         código (main, db, import, tui)
+src/
+  main.rs          CLI (clap) e despacho de comandos
+  db.rs            schema/migrações, SQLCipher, contas, transações, ativos, fixos, perfis
+  import.rs        import/export CSV
+  backup.rs        backup .satofre criptografado (Argon2id + XChaCha20-Poly1305)
+  splash.rs        animação da moeda de BTC antes de pedir a senha
+  report/
+    mod.rs         núcleo: patrimônio, preços, ATH, série mensal, snapshots
+    analytics.rs   estatísticas, burn rate, fixas vs variáveis, totais mensais, sats
+    indicators.rs  indicadores locais do BTC (Mayer, 200W MA, RSI, Pi Cycle, Power Law…)
+  mcp/
+    mod.rs         servidor HTTP / JSON-RPC e ciclo de vida
+    schema.rs      definição das 28 ferramentas
+    handlers.rs    execução das ferramentas
+  tui/
+    mod.rs         App/estado, run, event_loop e helpers de entrada
+    key.rs         teclado (abas, listas, formulários, confirmação, busca)
+    input.rs       mouse, tela inicial e menu lateral
+    actions.rs     salvar formulários
+    format.rs      formatação numérica e resumo de perfis
+    theme.rs       cores, ícones, logo, bloqueios e widgets base
+    ui/
+      mod.rs         draw principal e foco
+      shell.rs       tela inicial, menu lateral, ajuda e rodapé
+      dashboard.rs   aba Resumo
+      charts.rs      gráfico de linha do patrimônio
+      transactions.rs, fixed.rs, assets.rs, profiles.rs
+      reports/       abas de Relatórios (mod.rs + summary.rs)
+      forms.rs       modais de formulário
 assets/      icon.png e satofre.ico (embutido no .exe via build.rs/winresource)
 packaging/   satofre.desktop (Linux)
 examples/    exemplo.csv — dados fictícios, formato aceito pelo import

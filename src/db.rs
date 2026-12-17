@@ -253,6 +253,7 @@ pub fn category_names(conn: &Connection) -> Result<Vec<String>> {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct AccountBalance {
     pub id: i64,
     pub name: String,
@@ -280,6 +281,7 @@ pub fn balances(conn: &Connection) -> Result<Vec<AccountBalance>> {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct TxRow {
     pub id: i64,
     pub date: String,
@@ -357,6 +359,7 @@ pub fn insert_tx(conn: &Connection, t: &NewTx) -> Result<i64> {
     Ok(conn.last_insert_rowid())
 }
 
+#[allow(dead_code)]
 pub fn update_tx(conn: &Connection, id: i64, t: &NewTx) -> Result<()> {
     conn.execute(
         "UPDATE transactions SET date=?1, description=?2, category_id=?3, account_id=?4,
@@ -605,6 +608,7 @@ pub fn delete_line(conn: &Connection, id: i64) -> Result<()> {
 // ---------------- despesas fixas ----------------
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub struct FixedRow {
     pub id: i64,
     pub name: String,
