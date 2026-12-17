@@ -105,8 +105,8 @@ direita, uma faixa de cotações com `BTC/BRL` + variação do último preço ca
 
 **Tela inicial (dashboard):** ao abrir a TUI aparece um dashboard no estilo LazyVim: logotipo
 grande `SATOFRE` em blocos, legenda `finanças pessoais em sats`, menu com ícones e atalhos à
-direita (`1`–`6` abas, `?` ajuda, `q` sair) e uma linha de status (`⚡ satofre v… · N transações ·
-MCP …`). Navegue com `↑`/`↓` (`j`/`k`), abra com `Enter`/`→`/`l` (ou direto por `1`–`6`), use o
+direita (`1`–`6` abas, `b` exportar backup, `i` importar backup, `?` ajuda, `q` sair) e uma
+linha de status (`↯ satofre v… · N transações · MCP …`). Navegue com `↑`/`↓` (`j`/`k`), abra com `Enter`/`→`/`l` (ou direto por `1`–`6`), use o
 mouse clique/roda e volte para ela a qualquer momento com **`0`**. O item `0 Início` também fica
 no topo do menu lateral. Os ícones são símbolos Unicode universais (`⌂ ▦ ⇄ ↻ ◈ ₿ ◔ ? ✕ ↯`), sem
 depender de fonte Nerd Font.
@@ -136,6 +136,8 @@ mostra a dica `Tab menu lateral` / `Tab/→ conteúdo` conforme o foco.
 | `g` / `G` (`Home` / `End`) | listas | primeiro / último item |
 | `PgUp` / `PgDn` | listas, Relatórios | página (em Relatórios: página anterior/próxima) |
 | `r` | geral | recarregar do banco |
+| `b` | geral | exportar backup criptografado (`.satofre`) — para copiar ao pendrive |
+| `i` | geral | importar backup (`.satofre`) de outro PC/pendrive (substitui os dados, com confirmação) |
 | `a` | geral | nova transação (despesa, receita ou transferência) |
 | `n` | geral | nova conta (fiat ou bitcoin) |
 | `e` / `Enter` | Transações | editar o lançamento selecionado |
@@ -240,6 +242,16 @@ O arquivo `.satofre` contém **todas** as tabelas (contas, categorias, transaç�
 câmbios, ativos, despesas fixas, perfis de preço médio) em JSON, cifrado com
 **XChaCha20-Poly1305** e chave derivada da senha por **Argon2id** (19 MiB, 2 iterações).
 Formato: `SATOFRE1` + versão + salt (16) + nonce (24) + ciphertext.
+
+**Pela TUI (pendrive → outro PC):**
+1. No PC de origem tecle **`b`** (ou `Início › Exportar backup`): o formulário sugere um arquivo
+   `satofre-backup-DD-MM-AAAA.satofre` ao lado do banco; troque o caminho para o pendrive
+   (ex.: `E:\satofre-backup.satofre`), digite e confirme a senha e tecle `Enter`. Copie o arquivo
+   para o pendrive.
+2. No outro PC abra o `satofre.exe` (banco novo/vazio), tecle **`i`** (ou
+   `Início › Importar backup`), informe o arquivo do pendrive e a senha. Se o banco atual já
+   tiver dados, ele pede confirmação (`s`) antes de substituir tudo; depois recarrega e abre o
+   Resumo com os dados importados.
 
 - Sem a senha o backup é irrecuperável — guarde-a bem.
 - Para restaurar sobre um banco que já tem dados, use `--force` (ele substitui tudo).

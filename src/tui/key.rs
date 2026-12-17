@@ -37,7 +37,7 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
         }
         return Ok(false);
     }
-    if app.home {
+    if app.home && matches!(app.mode, Mode::Normal) {
         return handle_home_key(app, k.code);
     }
     let mode = std::mem::replace(&mut app.mode, Mode::Normal);
@@ -55,6 +55,8 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Char('m') => {
                     toggle_mcp(app);
                 }
+                KeyCode::Char('b') => next = backup_form(&app.db_path),
+                KeyCode::Char('i') => next = restore_form(),
                 KeyCode::Char('o') => {
                     app.hide_values = !app.hide_values;
                     app.message = Some(
@@ -417,6 +419,146 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             app.mode = Mode::Search;
             if k.code == KeyCode::Enter || k.code == KeyCode::Esc {
                 app.mode = Mode::Normal;
+            }
+            Ok(false)
+        }
+        Mode::BackupForm(mut f) => {
+            let mut keep = true;
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down => {
+                    f.focus = (f.focus + 1) % 3;
+                    f.error = None;
+                }
+                KeyCode::BackTab | KeyCode::Up => {
+                    f.focus = (f.focus + 2) % 3;
+                    f.error = None;
+                }
+                KeyCode::Enter => match save_backup_form(app, &mut f) {
+                    Ok(msg) => {
+                        app.message = Some(msg);
+                        keep = false;
+                    }
+                    Err(e) => f.error = Some(e.to_string()),
+                },
+                KeyCode::Char('u') if ctrl => match f.focus {
+                    0 => f.file.clear(),
+                    1 => f.password.clear(),
+                    _ => f.confirm.clear(),
+                },
+                KeyCode::Backspace => match f.focus {
+                    0 => {
+                        f.file.pop();
+                    }
+                    1 => {
+                        f.password.pop();
+                    }
+                    _ => {
+                        f.confirm.pop();
+                    }
+                },
+                KeyCode::Char(c) if !c.is_control() && !ctrl => match f.focus {
+                    0 => f.file.push(c),
+                    1 => f.password.push(c),
+                    _ => f.confirm.push(c),
+                },
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::BackupForm(f);
+            }
+            Ok(false)
+        }
+        Mode::RestoreForm(mut f) => {
+            let mut keep = true;
+            let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+            match k.code {
+                KeyCode::Esc => keep = false,
+                KeyCode::Tab | KeyCode::Down | KeyCode::BackTab | KeyCode::Up => {
+                    f.focus = (f.focus + 1) % 2;
+                    f.error = None;
+                }
+                KeyCode::Enter => {
+                    let file = f.file.trim().to_string();
+                    let pw = f.password.clone();
+                    if file.is_empty() {
+                        f.error = Some("informe o arquivo do backup (.satofre)".into());
+                    } else if !std::path::Path::new(&file).exists() {
+                        f.error = Some(format!("arquivo não encontrado: {file}"));
+                    } else if pw.is_empty() {
+                        f.error = Some("informe a senha do backup".into());
+                    } else {
+                        match crate::backup::has_data(app.conn) {
+                            Ok(true) => {
+                                app.mode = Mode::ConfirmRestore {
+                                    file,
+                                    password: pw,
+                                };
+                                return Ok(false);
+                            }
+                            _ => match crate::backup::restore(app.conn, &file, &pw) {
+                                Ok(_summary) => {
+                                    let was_home = app.home;
+                                    app.reload()?;
+                                    if was_home {
+                                        app.open_tab(0);
+                                    }
+                                    app.message = Some(format!("backup importado: {file}"));
+                                    keep = false;
+                                }
+                                Err(e) => f.error = Some(e.to_string()),
+                            },
+                        }
+                    }
+                }
+                KeyCode::Char('u') if ctrl => match f.focus {
+                    0 => f.file.clear(),
+                    _ => f.password.clear(),
+                },
+                KeyCode::Backspace => match f.focus {
+                    0 => {
+                        f.file.pop();
+                    }
+                    _ => {
+                        f.password.pop();
+                    }
+                },
+                KeyCode::Char(c) if !c.is_control() && !ctrl => match f.focus {
+                    0 => f.file.push(c),
+                    _ => f.password.push(c),
+                },
+                _ => {}
+            }
+            if keep {
+                app.mode = Mode::RestoreForm(f);
+            }
+            Ok(false)
+        }
+        Mode::ConfirmRestore { file, password } => {
+            match k.code {
+                KeyCode::Char('s') | KeyCode::Char('S') | KeyCode::Enter => {
+                    match crate::backup::restore(app.conn, &file, &password) {
+                        Ok(_summary) => {
+                            let was_home = app.home;
+                            app.reload()?;
+                            if was_home {
+                                app.open_tab(0);
+                            }
+                            app.message = Some(format!("backup importado: {file}"));
+                        }
+                        Err(e) => {
+                            app.message = Some(format!("erro ao importar backup: {e}"));
+                        }
+                    }
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => {
+                    app.message = Some("importação cancelada".into());
+                }
+                _ => {
+                    app.mode = Mode::ConfirmRestore { file, password };
+                    return Ok(false);
+                }
             }
             Ok(false)
         }

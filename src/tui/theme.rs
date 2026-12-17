@@ -28,6 +28,8 @@ pub(super) const ICON_PRECO: &str = "₿"; // bitcoin
 pub(super) const ICON_RELATORIOS: &str = "◔"; // gráfico
 pub(super) const ICON_HELP: &str = "?";
 pub(super) const ICON_QUIT: &str = "✕";
+pub(super) const ICON_EXPORT: &str = "⇧";
+pub(super) const ICON_IMPORT: &str = "⇩";
 pub(super) const ICON_BOLT: &str = "↯";
 pub(super) const TAB_ICONS: [&str; 6] = [
     ICON_RESUMO,

@@ -2,13 +2,14 @@ use anyhow::Result;
 use crossterm::event::{KeyCode, MouseButton, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use super::*;
+use super::actions::{backup_form, restore_form};
 
 pub(super) fn rect_contains(r: &Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.x + r.width && row >= r.y && row < r.y + r.height
 }
 
 pub(super) fn home_items_len() -> usize {
-    8
+    10
 }
 
 /// Executa a ação de um item da tela inicial. Retorna true se deve sair.
@@ -19,6 +20,14 @@ pub(super) fn activate_home_item(app: &mut App, idx: usize) -> bool {
             false
         }
         6 => {
+            app.mode = backup_form(&app.db_path);
+            false
+        }
+        7 => {
+            app.mode = restore_form();
+            false
+        }
+        8 => {
             app.show_help = true;
             app.help_scroll = 0;
             false
@@ -40,7 +49,7 @@ pub(super) fn handle_mouse(app: &mut App, m: MouseEvent) -> Result<bool> {
         }
         return Ok(false);
     }
-    if app.home {
+    if app.home && matches!(app.mode, Mode::Normal) {
         let n = home_items_len();
         match m.kind {
             MouseEventKind::Down(MouseButton::Left) => {
@@ -136,6 +145,8 @@ pub(crate) fn handle_sidebar_key(app: &mut App, code: KeyCode) -> Result<bool> {
             );
         }
         KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('b') => app.mode = backup_form(&app.db_path),
+        KeyCode::Char('i') => app.mode = restore_form(),
         KeyCode::Char('r') => {
             app.reload()?;
             app.message = Some("recarregado".into());
@@ -196,6 +207,14 @@ pub(crate) fn handle_home_key(app: &mut App, code: KeyCode) -> Result<bool> {
             app.hide_values = !app.hide_values;
         }
         KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('b') => {
+            app.home_sel = 6;
+            app.mode = backup_form(&app.db_path);
+        }
+        KeyCode::Char('i') => {
+            app.home_sel = 7;
+            app.mode = restore_form();
+        }
         KeyCode::Char('r') => {
             app.reload()?;
         }

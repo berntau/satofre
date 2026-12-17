@@ -3,7 +3,7 @@ use crate::tui::theme::*;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
 use ratatui::Frame;
 
 mod shell;
@@ -37,6 +37,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
     if app.home {
         app.sidebar_visible = false;
         draw_home(f, app, area);
+        draw_modals(f, app);
         if app.show_help {
             draw_help(f, app);
         }
@@ -204,34 +205,7 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
         _ => draw_reports(f, app, body),
     }
 
-    // ---------- modal / popups
-    match &app.mode {
-        Mode::TxForm(fm) => draw_tx_form(f, app, fm),
-        Mode::AccForm(fm) => draw_acc_form(f, fm),
-        Mode::FixedForm(fm) => draw_fixed_form(f, app, fm),
-        Mode::AssetForm(fm) => draw_asset_form(f, app, fm),
-        Mode::ProfileForm(fm) => draw_profile_form(f, fm),
-        Mode::LineForm(fm) => draw_line_form(f, fm),
-        Mode::ConfirmDelete { label, .. } => {
-            let area = centered_rect(f.area(), 62, 7);
-            f.render_widget(Clear, area);
-            let block = panel_block("Confirmar exclusão");
-            let inner = block.inner(area);
-            f.render_widget(block, area);
-            let txt = vec![
-                Line::from(Span::styled(label.clone(), Style::default().fg(TEXT))),
-                Line::from(""),
-                Line::from(vec![
-                    Span::styled(" s ", Style::default().bg(RED).fg(BG).add_modifier(Modifier::BOLD)),
-                    Span::styled(" excluir      ", Style::default().fg(MUTED)),
-                    Span::styled(" n / Esc ", Style::default().bg(SELBG).fg(TEXT)),
-                    Span::styled(" cancelar", Style::default().fg(MUTED)),
-                ]),
-            ];
-            f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
-        }
-        _ => {}
-    }
+    draw_modals(f, app);
 
     if app.show_help {
         draw_help(f, app);
@@ -280,5 +254,38 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
             Paragraph::new(Line::from(right_spans)).alignment(Alignment::Right),
             chunks[2],
         );
+    }
+}
+
+fn draw_modals(f: &mut Frame, app: &App) {
+    match &app.mode {
+        Mode::TxForm(fm) => draw_tx_form(f, app, fm),
+        Mode::AccForm(fm) => draw_acc_form(f, fm),
+        Mode::FixedForm(fm) => draw_fixed_form(f, app, fm),
+        Mode::AssetForm(fm) => draw_asset_form(f, app, fm),
+        Mode::ProfileForm(fm) => draw_profile_form(f, fm),
+        Mode::LineForm(fm) => draw_line_form(f, fm),
+        Mode::BackupForm(fm) => draw_backup_form(f, app, fm),
+        Mode::RestoreForm(fm) => draw_restore_form(f, fm),
+        Mode::ConfirmRestore { file, .. } => draw_confirm_restore(f, file),
+        Mode::ConfirmDelete { label, .. } => {
+            let area = centered_rect(f.area(), 62, 7);
+            f.render_widget(Clear, area);
+            let block = panel_block("Confirmar exclusão");
+            let inner = block.inner(area);
+            f.render_widget(block, area);
+            let txt = vec![
+                Line::from(Span::styled(label.clone(), Style::default().fg(TEXT))),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled(" s ", Style::default().bg(RED).fg(BG).add_modifier(Modifier::BOLD)),
+                    Span::styled(" excluir      ", Style::default().fg(MUTED)),
+                    Span::styled(" n / Esc ", Style::default().bg(SELBG).fg(TEXT)),
+                    Span::styled(" cancelar", Style::default().fg(MUTED)),
+                ]),
+            ];
+            f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
+        }
+        _ => {}
     }
 }

@@ -1,9 +1,9 @@
 use crate::tui::*;
 use crate::tui::theme::*;
-use ratatui::style::Style;
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Clear, Paragraph,
+    Clear, Paragraph, Wrap,
 };
 use ratatui::Frame;
 
@@ -261,3 +261,144 @@ pub(super) fn draw_line_form(f: &mut Frame, fm: &LineForm) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+fn wide_input_span(shown_text: &str, focused: bool, width: usize) -> Span<'static> {
+    let style = if focused {
+        Style::default().fg(BG).bg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(TEXT).bg(Color::Rgb(33, 38, 45))
+    };
+    Span::styled(format!(" {shown_text:<width$} "), style)
+}
+
+fn file_span(value: &str, focused: bool, width: usize) -> Span<'static> {
+    let mut shown = trunc(value, width.saturating_sub(1));
+    if focused {
+        shown.push('▏');
+    }
+    wide_input_span(&shown, focused, width)
+}
+
+fn masked_span(value: &str, focused: bool, width: usize) -> Span<'static> {
+    let mut shown = "•".repeat(value.chars().count());
+    if focused {
+        shown.push('▏');
+    }
+    wide_input_span(&shown, focused, width)
+}
+
+pub(super) fn draw_backup_form(f: &mut Frame, _app: &App, fm: &BackupForm) {
+    let area = centered_rect(f.area(), 82, 14);
+    f.render_widget(Clear, area);
+    let block = panel_block("Exportar backup para pendrive");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = 48usize;
+    let mut lines = vec![
+        Line::from(vec![
+            label_span("Arquivo", fm.focus == 0),
+            file_span(&fm.file, fm.focus == 0, w),
+        ]),
+        Line::from(vec![
+            label_span("Senha", fm.focus == 1),
+            masked_span(&fm.password, fm.focus == 1, w),
+        ]),
+        Line::from(vec![
+            label_span("Confirmar", fm.focus == 2),
+            masked_span(&fm.confirm, fm.focus == 2, w),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Arquivo criptografado (.satofre) com todos os dados — copie para o pendrive.",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "No outro PC: abra o satofre, tecle i (ou Início › Importar backup) e informe o arquivo e a senha.",
+            Style::default().fg(DIM),
+        )),
+        Line::from(""),
+    ];
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
+    } else {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        "Tab/↑↓ campo · Ctrl+U limpar · Enter exportar · Esc cancelar",
+        Style::default().fg(DIM),
+    )));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+pub(super) fn draw_restore_form(f: &mut Frame, fm: &RestoreForm) {
+    let area = centered_rect(f.area(), 82, 13);
+    f.render_widget(Clear, area);
+    let block = panel_block("Importar backup de outro PC / pendrive");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = 48usize;
+    let mut lines = vec![
+        Line::from(vec![
+            label_span("Arquivo", fm.focus == 0),
+            file_span(&fm.file, fm.focus == 0, w),
+        ]),
+        Line::from(vec![
+            label_span("Senha", fm.focus == 1),
+            masked_span(&fm.password, fm.focus == 1, w),
+        ]),
+        Line::from(""),
+        Line::from(Span::styled(
+            "Selecione o arquivo .satofre e digite a senha usada ao exportar.",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "O backup substitui TODOS os dados atuais deste banco (será pedida confirmação se já houver dados).",
+            Style::default().fg(DIM),
+        )),
+        Line::from(""),
+    ];
+    if let Some(err) = &fm.error {
+        lines.push(Line::from(Span::styled(
+            format!("! {err}"),
+            Style::default().fg(RED),
+        )));
+    } else {
+        lines.push(Line::from(""));
+    }
+    lines.push(Line::from(Span::styled(
+        "Tab/↑↓ campo · Ctrl+U limpar · Enter importar · Esc cancelar",
+        Style::default().fg(DIM),
+    )));
+    f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: true }), inner);
+}
+
+pub(super) fn draw_confirm_restore(f: &mut Frame, file: &str) {
+    let area = centered_rect(f.area(), 68, 9);
+    f.render_widget(Clear, area);
+    let block = panel_block("Confirmar importação de backup");
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let txt = vec![
+        Line::from(Span::styled(
+            "Isto substitui TODOS os dados atuais pelo backup:",
+            Style::default().fg(TEXT),
+        )),
+        Line::from(Span::styled(
+            trunc(file, 60),
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(
+                " s ",
+                Style::default().bg(ACCENT).fg(BG).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" importar      ", Style::default().fg(MUTED)),
+            Span::styled(" n / Esc ", Style::default().bg(SELBG).fg(TEXT)),
+            Span::styled(" cancelar", Style::default().fg(MUTED)),
+        ]),
+    ];
+    f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
+}

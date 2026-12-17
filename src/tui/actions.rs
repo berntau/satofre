@@ -266,3 +266,57 @@ pub(super) fn save_line_form(app: &mut App, f: &mut LineForm) -> Result<String> 
     Ok("linha salva".into())
 }
 
+pub(super) fn default_backup_file(db_path: &str) -> String {
+    let date = chrono::Local::now().format("%d-%m-%Y");
+    let p = std::path::Path::new(db_path);
+    let dir = p
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .map(|d| d.to_path_buf())
+        .unwrap_or_default();
+    dir.join(format!("satofre-backup-{date}.satofre"))
+        .to_string_lossy()
+        .to_string()
+}
+
+pub(super) fn backup_form(db_path: &str) -> Mode {
+    Mode::BackupForm(Box::new(BackupForm {
+        file: default_backup_file(db_path),
+        password: String::new(),
+        confirm: String::new(),
+        focus: 0,
+        error: None,
+    }))
+}
+
+pub(super) fn restore_form() -> Mode {
+    Mode::RestoreForm(Box::new(RestoreForm {
+        file: String::new(),
+        password: String::new(),
+        focus: 0,
+        error: None,
+    }))
+}
+
+pub(super) fn save_backup_form(app: &mut App, f: &mut BackupForm) -> Result<String> {
+    let file = f.file.trim().to_string();
+    if file.is_empty() {
+        anyhow::bail!("informe o arquivo de destino (ex.: E:\\satofre-backup.satofre)");
+    }
+    if f.password.is_empty() {
+        anyhow::bail!("senha vazia não é permitida");
+    }
+    if f.password != f.confirm {
+        anyhow::bail!("as senhas não conferem");
+    }
+    let path = std::path::Path::new(&file);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.exists() {
+            anyhow::bail!("pasta não encontrada: {}", parent.display());
+        }
+    }
+    let n = crate::backup::backup(app.conn, &file, &f.password)?;
+    Ok(format!(
+        "backup criado: {file} ({n} tabelas) — copie o arquivo para o pendrive"
+    ))
+}

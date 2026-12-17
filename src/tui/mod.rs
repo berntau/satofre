@@ -14,9 +14,6 @@ use crossterm::terminal::{
 };
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
-use ratatui::widgets::{
-    Clear, Wrap,
-};
 use ratatui::Terminal;
 use rusqlite::Connection;
 
@@ -196,6 +193,21 @@ struct LineForm {
     error: Option<String>,
 }
 
+struct BackupForm {
+    file: String,
+    password: String,
+    confirm: String,
+    focus: usize,
+    error: Option<String>,
+}
+
+struct RestoreForm {
+    file: String,
+    password: String,
+    focus: usize,
+    error: Option<String>,
+}
+
 #[derive(Clone)]
 enum DeleteAction {
     Tx { id: i64, pair_id: Option<i64> },
@@ -223,6 +235,12 @@ enum Mode {
     ConfirmDelete {
         label: String,
         action: DeleteAction,
+    },
+    BackupForm(Box<BackupForm>),
+    RestoreForm(Box<RestoreForm>),
+    ConfirmRestore {
+        file: String,
+        password: String,
     },
     Search,
 }

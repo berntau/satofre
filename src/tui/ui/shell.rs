@@ -71,19 +71,21 @@ pub(super) fn home_menu_line(
 
 pub(super) fn draw_home(f: &mut Frame, app: &mut App, area: Rect) {
     f.render_widget(Block::default().style(Style::default().bg(BG).fg(TEXT)), area);
-    let items: [(&str, &str, &str); 8] = [
+    let items: [(&str, &str, &str); 10] = [
         (ICON_RESUMO, "Resumo", "1"),
         (ICON_TX, "Transações", "2"),
         (ICON_FIXOS, "Fixos", "3"),
         (ICON_ATIVOS, "Ativos", "4"),
         (ICON_PRECO, "Preço Médio", "5"),
         (ICON_RELATORIOS, "Relatórios", "6"),
+        (ICON_EXPORT, "Exportar backup", "b"),
+        (ICON_IMPORT, "Importar backup", "i"),
         (ICON_HELP, "Ajuda", "?"),
         (ICON_QUIT, "Sair", "q"),
     ];
-    let show_logo = area.width >= 70 && area.height >= 20;
+    let show_logo = area.width >= 70 && area.height >= 24;
     let logo_h: u16 = if show_logo { 6 } else { 1 };
-    let block_h: u16 = logo_h + 1 + 2 + 8 + 2 + 1;
+    let block_h: u16 = logo_h + 1 + 2 + 10 + 2 + 1;
     let v = Layout::vertical([
         Constraint::Min(0),
         Constraint::Length(block_h),
@@ -147,7 +149,7 @@ pub(super) fn draw_home(f: &mut Frame, app: &mut App, area: Rect) {
         };
         f.render_widget(p, row);
     }
-    y += 8 + 2;
+    y += 10 + 2;
 
     let mut status: Vec<Span> = vec![
         Span::styled(
@@ -186,6 +188,22 @@ pub(super) fn draw_home(f: &mut Frame, app: &mut App, area: Rect) {
         Paragraph::new(Line::from(status)).alignment(Alignment::Center),
         Rect::new(area.x, y, area.width, 1),
     );
+    if let Some(m) = &app.message {
+        let msg_area = Rect {
+            x: area.x,
+            y: area.y + area.height.saturating_sub(1),
+            width: area.width,
+            height: 1,
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                trunc(m, area.width.saturating_sub(4) as usize),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )))
+            .alignment(Alignment::Center),
+            msg_area,
+        );
+    }
 }
 
 pub(super) fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
@@ -381,6 +399,10 @@ pub(super) fn footer_hints(app: &App) -> &'static str {
             }
         }
         Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar · Ctrl+U apagar",
+        Mode::BackupForm(_) | Mode::RestoreForm(_) => {
+            "Tab/↑↓ campo · Ctrl+U limpar · Enter salvar · Esc cancelar"
+        }
+        Mode::ConfirmRestore { .. } => "s confirmar · n / Esc cancelar",
         _ => "Tab/↑↓ campos · ←→ opções · Ctrl+U limpar · Enter salvar · Esc cancelar",
     }
 }
@@ -497,6 +519,8 @@ pub(super) fn draw_help(f: &mut Frame, app: &mut App) {
     left.push(help_head("Navegação"));
     left.push(help_key("0", "tela inicial (dashboard)"));
     left.push(help_key("1–6", "ir direto para a aba"));
+    left.push(help_key("b", "exportar backup (.satofre) p/ pendrive"));
+    left.push(help_key("i", "importar backup (.satofre) de outro PC"));
     left.push(help_key("Tab/Shift+Tab", "alterna foco: menu ↔ conteúdo"));
     left.push(help_key("Enter / l →", "no menu: abre a aba à direita"));
     left.push(help_key("h / l / ← →", "←/h volta ao menu; Relatórios: página"));
@@ -537,7 +561,7 @@ pub(super) fn draw_help(f: &mut Frame, app: &mut App) {
     right.push(help_plain("Tab/↑↓ campo · ←→ opções · espaço alterna"));
     right.push(help_plain("Ctrl+U limpa o campo · Enter salva · Esc cancela"));
     right.push(help_head("Tela inicial (0)"));
-    right.push(help_plain("j/k ou ↑↓ escolhe · Enter/→ abre · 1–6 atalho"));
+    right.push(help_plain("j/k ou ↑↓ escolhe · Enter/→ abre · 1–6 · b/i backup"));
     right.push(help_plain("? · o · m · r · q também funcionam"));
     right.push(help_head("Mouse"));
     right.push(help_plain("clique no menu lateral (abre a aba) ou nas linhas/páginas"));
