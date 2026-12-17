@@ -327,6 +327,9 @@ satofre --db satofre.db decrypt      # volta para texto claro
 
 - Ao abrir a TUI de um banco criptografado, uma **moeda de BTC carrega lentamente** na tela
   (~2 s; qualquer tecla pula) antes de pedir a senha.
+- **Senha incorreta** não fecha o programa: mostra `✗ Senha incorreta. Tente novamente` e pede a
+  senha de novo (Ctrl+C para sair). Se ocorrer outro erro ao abrir a TUI (ex.: `--db-password`
+  errado), a janela fica aberta mostrando o erro até pressionar Enter.
 - Em scripts/automação: `--db-password <senha>` ou variável `SATOFRE_PASSWORD` (evite deixar
   a senha no histórico do shell).
 - Apague o `.pre-encrypt.bak` (cópia em texto claro) depois de confirmar que a senha funciona.

@@ -150,14 +150,29 @@ fn prompt_new_password(flag: &Option<String>) -> Result<String> {
     Ok(pw)
 }
 
-fn main() -> Result<()> {
+fn main() {
     reset_sigpipe();
     let cli = Cli::parse();
+    let wants_tui = matches!(&cli.cmd, None | Some(Cmd::Tui));
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if let Err(e) = run_cli(cli) {
+        eprintln!("\nErro: {e:#}");
+        if wants_tui && interactive {
+            eprintln!("Pressione Enter para fechar...");
+            let mut s = String::new();
+            let _ = std::io::stdin().read_line(&mut s);
+        }
+        std::process::exit(1);
+    }
+}
+
+fn run_cli(cli: Cli) -> Result<()> {
     let db_path = cli
         .db
         .clone()
         .unwrap_or_else(|| default_db_path().to_string_lossy().to_string());
     let wants_tui = matches!(&cli.cmd, None | Some(Cmd::Tui));
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
 
     // comandos que operam no arquivo diretamente
     match &cli.cmd {
@@ -177,23 +192,33 @@ fn main() -> Result<()> {
         _ => {}
     }
 
-    let password = if db::is_encrypted_file(&db_path) {
-        Some(match db_password(&cli)? {
-            Some(p) => p,
-            None => {
-                // na abertura da TUI, anima a moeda de BTC carregando antes de pedir a senha
-                if wants_tui
-                    && std::io::stdin().is_terminal()
-                    && std::io::stdout().is_terminal()
-                {
-                    let _ = splash::play();
-                }
-                ask_secret("Senha do banco: ")?
+    let mut password = db_password(&cli)?;
+    if db::is_encrypted_file(&db_path) && password.is_none() {
+        // na abertura da TUI, anima a moeda de BTC carregando antes de pedir a senha
+        if wants_tui && interactive {
+            let _ = splash::play();
+        }
+        loop {
+            let pw = ask_secret("Senha do banco: ")?;
+            if pw.is_empty() {
+                println!("\nSenha vazia — tente novamente (Ctrl+C para sair).");
+                continue;
             }
-        })
-    } else {
-        None
-    };
+            match db::open(&db_path, Some(&pw)) {
+                Ok(_) => {
+                    password = Some(pw);
+                    break;
+                }
+                Err(e) => {
+                    if e.to_string().contains("senha incorreta") {
+                        println!("\n✗ Senha incorreta. Tente novamente (Ctrl+C para sair).");
+                    } else {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+    }
     let mut conn = db::open(&db_path, password.as_deref())?;
     match cli.cmd.unwrap_or(Cmd::Tui) {
         Cmd::Encrypt { .. } | Cmd::Decrypt => unreachable!(),
