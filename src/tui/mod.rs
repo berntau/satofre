@@ -269,6 +269,7 @@ struct App<'a> {
     profiles: Vec<db::Profile>,
     prof_lines: Vec<db::ProfileLine>,
     profile_open: Option<i64>,
+    profile_year: i32,
     report_page: usize,
     evo_months: usize,
     show_help: bool,
@@ -326,6 +327,7 @@ impl<'a> App<'a> {
             profiles: vec![],
             prof_lines: vec![],
             profile_open: None,
+            profile_year: Local::now().format("%Y").to_string().parse().unwrap_or(2026),
             report_page: 0,
             evo_months: 24,
             show_help: false,
@@ -413,7 +415,7 @@ impl<'a> App<'a> {
             3 => self.assets.len(),
             4 => {
                 if self.profile_open.is_some() {
-                    self.prof_lines.len()
+                    self.lines_in_profile_year().len()
                 } else {
                     self.profiles.len()
                 }
@@ -426,6 +428,36 @@ impl<'a> App<'a> {
         self.tab = t;
         self.sel = 0;
         self.offset = 0;
+    }
+
+    fn lines_in_profile_year(&self) -> Vec<db::ProfileLine> {
+        let prefix = format!("{}-", self.profile_year);
+        self.prof_lines
+            .iter()
+            .filter(|l| l.date.starts_with(&prefix))
+            .cloned()
+            .collect()
+    }
+
+    fn set_profile_open(&mut self, p: &db::Profile) -> Result<()> {
+        self.profile_open = Some(p.id);
+        self.prof_lines = db::profile_lines(self.conn, p.id)?;
+        let latest_year = self
+            .prof_lines
+            .iter()
+            .filter_map(|l| l.date.get(0..4))
+            .filter_map(|y| y.parse::<i32>().ok())
+            .max();
+        self.profile_year = latest_year.unwrap_or_else(|| {
+            Local::now()
+                .format("%Y")
+                .to_string()
+                .parse()
+                .unwrap_or(2026)
+        });
+        self.sel = 0;
+        self.offset = 0;
+        Ok(())
     }
 
     fn open_tab(&mut self, t: usize) {

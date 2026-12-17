@@ -179,16 +179,23 @@ terminam desmarcando **Ativa** na edição (o histórico continua).
 
 ### Ativos e Preço Médio
 
-**Ativos** (aba 4): cadastre ações, ETFs, cripto etc. com quantidade, preço, moeda e, opcionalmente,
-o **dividendo por ação por dia** na moeda do ativo (ex.: SATA = `0.0502` USD/dia). `p` atualiza o
-preço rapidamente; o título soma o valor por moeda e o rodapé mostra a **renda estimada**:
-`Dividendos estimados R$ 0,97/dia ≈ 372 sats/dia (≈ 11.160 sats/mês)` — calculada com o câmbio
-(`fx`) e o último preço do BTC.
+**Ativos** (aba 4): tela em **grade de cards** por tipo (Ação, ETF, Cripto, Commodity, Outro, cada
+um com cor própria): cada card mostra Qtd, Preço, Valor, Div./dia e `✓ incluído no patrimônio` (ou
+`⚠ sem câmbio` quando falta a taxa `fx`). À direita ficam os painéis **Resumo do portfólio**
+(total de ativos, incluídos no patrimônio, valor total em R$, valor em sats, totais por moeda) e
+**Renda estimada** (dividendos em R$/dia, R$/mês, sats/dia e sats/mês calculados com o câmbio `fx`
+e o último preço do BTC). `a` novo ativo · `e` editar · `p` atualizar preço · `d` excluir ·
+`↑↓`/`j k` percorre os cards (grade rola com muitos ativos).
 
 **Preço Médio** (aba 5): crie um perfil (ex.: `Bitcoin`) e cadastre as linhas — Compra, Venda ou
-Posição inicial — com data, quantidade em sats e valor em R$. O perfil calcula sozinho (regra da
-média ponderada): sats, custo total, preço médio em R$/BTC e o resultado contra o último preço
-cadastrado em `satofre price`.
+Posição inicial — com data, quantidade em sats e valor em R$. Dentro do perfil (Enter/→):
+- barra com nome do perfil e **ano** (`[`/`]` troca o ano; a tabela e o resumo mensal seguem o ano);
+- tabela de operações: Data, Tipo, Qtd (sats), Preço/BTC, Valor e Comentário, com linha de detalhe
+  da operação selecionada mostrando Qtd total, Custo total, Custo médio e preço unitário exato;
+- **Resumo mensal** do ano (Jan–Dez + Total, colunas Compras e Vendas);
+- card **Posição atual**: sats atuais, custo total, preço médio em R$/BTC, preço atual, valor
+  atual, % de resultado e resultado em R$ contra o último preço cadastrado em `satofre price`.
+`a` nova linha · `e` editar · `d` excluir · `Esc`/`←` volta aos perfis.
 
 ### Relatórios (aba 6)
 

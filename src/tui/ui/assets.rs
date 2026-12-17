@@ -1,23 +1,135 @@
+use crate::db;
 use crate::report;
-use crate::tui::*;
 use crate::tui::theme::*;
+use crate::tui::*;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{
-    Cell, Paragraph, Row, Table, TableState,
-};
+use ratatui::widgets::{Block, BorderType, Borders, Padding, Paragraph};
 use ratatui::Frame;
 
+use super::reports::draw_card;
+
+fn asset_kind_color(kind: &str) -> Color {
+    match kind {
+        "Ação" => GREEN,
+        "ETF" => Color::Rgb(88, 166, 255),
+        "Cripto" => ACCENT,
+        "Commodity" => Color::Rgb(210, 168, 255),
+        _ => MUTED,
+    }
+}
+
+fn fmt_cur(currency: &str, v: f64) -> String {
+    if currency.eq_ignore_ascii_case("BRL") {
+        return db::fmt_brl((v * 100.0).round() as i64);
+    }
+    let neg = v < 0.0;
+    let cents = (v.abs() * 100.0).round() as i64;
+    let cents_str = (cents % 100).to_string();
+    format!(
+        "{currency} {}{},{:0>2}",
+        if neg { "-" } else { "" },
+        fmt_int(cents / 100),
+        cents_str
+    )
+}
+
+fn card_line(label: &str, value: &str, width: usize, value_color: Color) -> Line<'static> {
+    let lab = trunc(label, width.saturating_sub(4));
+    let val = trunc(value, width);
+    let gap = width
+        .saturating_sub(lab.chars().count() + val.chars().count())
+        .max(1);
+    Line::from(vec![
+        Span::styled(lab, Style::default().fg(MUTED)),
+        Span::raw(" ".repeat(gap)),
+        Span::styled(
+            val,
+            Style::default().fg(value_color).add_modifier(Modifier::BOLD),
+        ),
+    ])
+}
+
+fn draw_asset_card(
+    f: &mut Frame,
+    area: Rect,
+    a: &db::AssetRow,
+    selected: bool,
+    included: bool,
+) {
+    if area.width < 12 || area.height < 3 {
+        return;
+    }
+    let kind_color = asset_kind_color(&a.kind);
+    let border_col = if selected { ACCENT } else { kind_color };
+    let title_style = if selected {
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(kind_color).add_modifier(Modifier::BOLD)
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(border_col))
+        .style(Style::default().bg(PANEL).fg(TEXT))
+        .padding(Padding::horizontal(1))
+        .title(Span::styled(
+            format!(" {} · {} ", a.name, a.kind),
+            title_style,
+        ));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = inner.width as usize;
+    let value_brl = a.quantity * a.price;
+    let mut lines: Vec<Line> = vec![
+        card_line("Qtd", &trim_float(a.quantity), w, TEXT),
+        card_line("Preço", &fmt_cur(&a.currency, a.price), w, TEXT),
+        card_line("Valor", &fmt_cur(&a.currency, value_brl), w, ACCENT),
+    ];
+    if a.dividend_per_share > 0.0 {
+        lines.push(card_line(
+            "Div./dia",
+            &format!("{} {:.4}", a.currency, a.dividend_per_share).replace('.', ","),
+            w,
+            GREEN,
+        ));
+    } else {
+        lines.push(card_line("Div./dia", "—", w, DIM));
+    }
+    if included {
+        lines.push(Line::from(Span::styled(
+            trunc(" ✓ incluído no patrimônio", w),
+            Style::default().fg(GREEN),
+        )));
+    } else {
+        lines.push(Line::from(Span::styled(
+            trunc(" ⚠ sem câmbio — fora do patrimônio", w),
+            Style::default().fg(RED),
+        )));
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
-    app.list_area = Some(area);
-    let visible = area.height.saturating_sub(4) as usize;
-    if app.sel < app.offset {
-        app.offset = app.sel;
+    app.list_area = None;
+    if app.assets.is_empty() {
+        let p = Paragraph::new(Span::styled(
+            "Nenhum ativo — tecle a para adicionar (ações, cripto, ETF...).",
+            Style::default().fg(MUTED),
+        ))
+        .block(panel_block("Ativos"));
+        f.render_widget(p, area);
+        return;
     }
-    if visible > 1 && app.sel >= app.offset + visible - 1 {
-        app.offset = app.sel + 2 - visible;
-    }
+
+    let (total_brl_cents, missing_fx) = report::assets_value_brl(app.conn);
+    let price = app.price.filter(|p| *p > 0.0);
+    let sats_equiv = price.map(|p| {
+        (total_brl_cents as f64 / 100.0 / p * 1e8).round() as i64
+    });
+
+    // totais por moeda
     let mut totals: Vec<(String, f64)> = Vec::new();
     for a in &app.assets {
         let v = a.quantity * a.price;
@@ -27,102 +139,146 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
             totals.push((a.currency.clone(), v));
         }
     }
-    let tot_txt = totals
-        .iter()
-        .map(|(c, v)| format!("{c} {v:.2}"))
-        .collect::<Vec<_>>()
-        .join(" · ");
-    let title = if tot_txt.is_empty() {
-        "Ativos".to_string()
-    } else {
-        format!("Ativos · {tot_txt}")
-    };
-    if app.assets.is_empty() {
-        let p = Paragraph::new(Span::styled(
-            "Nenhum ativo — tecle a para adicionar (ações, cripto, ETF...).",
-            Style::default().fg(MUTED),
-        ))
-        .block(panel_block(&title));
-        f.render_widget(p, area);
-        return;
-    }
-    let rows: Vec<Row> = app
+    let included_count = app
         .assets
         .iter()
-        .map(|a| {
-            let muted = Style::default().fg(MUTED);
-            Row::new(vec![
-                Cell::from(Span::styled(a.name.clone(), Style::default().fg(TEXT).add_modifier(Modifier::BOLD))),
-                Cell::from(Span::styled(a.kind.clone(), muted)),
-                cell_r(trim_float(a.quantity), muted),
-                cell_r(format!("{} {:.2}", a.currency, a.price), muted),
-                cell_r(
-                    format!("{} {:.2}", a.currency, a.quantity * a.price),
-                    Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
-                ),
-            ])
+        .filter(|a| {
+            a.currency.eq_ignore_ascii_case("BRL")
+                || report::fx_rate(app.conn, &a.currency).is_some()
         })
-        .collect();
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Min(14),
-            Constraint::Length(11),
-            Constraint::Length(14),
-            Constraint::Length(14),
-            Constraint::Length(16),
-        ],
-    )
-    .header(hdr(&[
-        ("Ativo", false),
-        ("Tipo", false),
-        ("Qtd", true),
-        ("Preço", true),
-        ("Valor", true),
-    ]))
-    .block(panel_block(&title))
-    .row_highlight_style(Style::default().bg(SELBG).add_modifier(Modifier::BOLD));
+        .count();
+
+    // summary rows (direita)
+    let mut sum_rows: Vec<(String, String, Option<Color>)> = vec![
+        (
+            "Ativos".into(),
+            app.assets.len().to_string(),
+            Some(TEXT),
+        ),
+        (
+            "No patrimônio".into(),
+            included_count.to_string(),
+            Some(TEXT),
+        ),
+        (
+            "Valor total".into(),
+            if total_brl_cents > 0 {
+                db::fmt_brl(total_brl_cents)
+            } else {
+                "—".to_string()
+            },
+            Some(ACCENT),
+        ),
+        (
+            "Valor em sats".into(),
+            sats_equiv
+                .map(|s| format!("{} sats", fmt_int(s)))
+                .unwrap_or_else(|| "—".to_string()),
+            Some(ACCENT),
+        ),
+    ];
+    for (cur, v) in totals.iter().take(4) {
+        sum_rows.push((
+            format!("Em {cur}"),
+            fmt_cur(cur, *v),
+            None,
+        ));
+    }
+    if !missing_fx.is_empty() {
+        sum_rows.push((
+            "Sem câmbio".into(),
+            missing_fx.join(", "),
+            Some(RED),
+        ));
+    }
+
     let (div_brl, div_sats) = report::daily_dividend(app.conn);
-    let chunks = if div_brl > 0.0 {
-        Layout::vertical([Constraint::Min(3), Constraint::Length(3)]).split(area)
-    } else {
-        Layout::vertical([Constraint::Min(3), Constraint::Length(0)]).split(area)
-    };
-    let sel = if app.assets.is_empty() { None } else { Some(app.sel) };
-    let mut st = TableState::default().with_selected(sel);
-    *st.offset_mut() = app.offset;
-    f.render_stateful_widget(table, chunks[0], &mut st);
+    let right_w: u16 = if area.width >= 90 { 34 } else { 28 };
+    let cols = Layout::horizontal([Constraint::Min(36), Constraint::Length(right_w)])
+        .split(area);
+    let left = cols[0];
+    let right = cols[1];
+
+    // coluna direita: resumo + renda estimada
+    let sum_h = (sum_rows.len() as u16 + 2).min(right.height);
+    let renda_h = if div_brl > 0.0 { 6 } else { 0 };
+    let rchunks = Layout::vertical([
+        Constraint::Length(sum_h),
+        Constraint::Length(1),
+        Constraint::Length(renda_h),
+    ])
+    .split(right);
+    draw_card(f, rchunks[0], "Resumo do portfólio", &sum_rows);
     if div_brl > 0.0 {
-        let mut spans = vec![
-            Span::styled("Dividendos estimados  ", Style::default().fg(MUTED)),
-            Span::styled(
-                format!("{} / dia", v_brl(false, (div_brl * 100.0).round() as i64)),
-                Style::default().fg(GREEN).add_modifier(Modifier::BOLD),
+        let mut div_rows: Vec<(String, String, Option<Color>)> = vec![
+            (
+                "Dividendos/dia".into(),
+                v_brl(false, (div_brl * 100.0).round() as i64),
+                Some(GREEN),
+            ),
+            (
+                "Por mês".into(),
+                v_brl(false, (div_brl * 100.0 * 30.0).round() as i64),
+                Some(GREEN),
             ),
         ];
         if let Some(sats) = div_sats {
             let daily = sats.round() as i64;
-            spans.push(Span::styled("  ≈  ", Style::default().fg(DIM)));
-            spans.push(Span::styled(
-                format!("{} sats / dia", fmt_int(daily)),
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            div_rows.push((
+                "Em sats/dia".into(),
+                format!("{} sats", fmt_int(daily)),
+                Some(ACCENT),
             ));
-            spans.push(Span::styled(
-                format!(
-                    "   (≈ {} sats/mês · {} /mês)",
-                    fmt_int(daily * 30),
-                    v_brl(false, (div_brl * 100.0 * 30.0).round() as i64)
-                ),
-                Style::default().fg(MUTED),
+            div_rows.push((
+                "Em sats/mês".into(),
+                format!("{} sats", fmt_int(daily * 30)),
+                Some(ACCENT),
             ));
         } else {
-            spans.push(Span::styled(
-                "   (defina o preço do BTC para ver em sats)",
-                Style::default().fg(DIM),
+            div_rows.push((
+                "Em sats".into(),
+                "defina o preço do BTC".into(),
+                Some(DIM),
             ));
         }
-        let p = Paragraph::new(Line::from(spans)).block(panel_block("renda estimada"));
-        f.render_widget(p, chunks[1]);
+        draw_card(f, rchunks[2], "Renda estimada", &div_rows);
+    }
+
+    // grade de cards (esquerda)
+    let n = app.assets.len();
+    let cols_n = if left.width >= 60 { 2usize } else { 1usize };
+    let col_w = (left.width.saturating_sub(cols_n as u16 - 1)) / cols_n as u16;
+    const CARD_H: u16 = 7;
+    const GAP: u16 = 1;
+    let stride = CARD_H + GAP;
+    let visible_rows = ((left.height + GAP) / stride).max(1) as usize;
+    let total_rows = (n + cols_n - 1) / cols_n;
+    let sel_row = app.sel / cols_n;
+    let max_off = total_rows.saturating_sub(visible_rows);
+    if app.offset > max_off {
+        app.offset = max_off;
+    }
+    if sel_row < app.offset {
+        app.offset = sel_row;
+    }
+    if sel_row >= app.offset + visible_rows {
+        app.offset = sel_row + 1 - visible_rows;
+    }
+    let first = app.offset * cols_n;
+    let last = ((app.offset + visible_rows) * cols_n).min(n);
+    for idx in first..last {
+        let rel = idx - first;
+        let row = rel / cols_n;
+        let col = rel % cols_n;
+        let x = left.x + col as u16 * (col_w + 1);
+        let y = left.y + row as u16 * stride;
+        if y + CARD_H > left.y + left.height {
+            break;
+        }
+        let card_area = Rect::new(x, y, col_w, CARD_H);
+        let a = &app.assets[idx];
+        let included = a.currency.eq_ignore_ascii_case("BRL")
+            || report::fx_rate(app.conn, &a.currency).is_some();
+        draw_asset_card(f, card_area, a, idx == app.sel, included);
     }
 }
-

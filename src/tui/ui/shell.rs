@@ -380,7 +380,7 @@ pub(super) fn footer_hints(app: &App) -> &'static str {
             "a novo ativo · e editar · p preço · d excluir · Tab menu"
         }
         Mode::Normal if app.tab == 4 && app.profile_open.is_some() => {
-            "a nova linha · e editar · d excluir · Esc/← voltar aos perfis"
+            "a nova linha · e editar · d excluir · [ ] ano · Esc/← perfis"
         }
         Mode::Normal if app.tab == 4 => {
             "a novo perfil · e renomear · d excluir · Enter/→ abrir perfil"
@@ -464,6 +464,7 @@ pub(super) fn current_tab_help(app: &App) -> Vec<(&'static str, &'static str)> {
                     ("a", "nova linha (compra, venda ou posição inicial)"),
                     ("e", "editar linha"),
                     ("d", "excluir linha"),
+                    ("[ ]", "ano anterior / próximo (tabela e resumo mensal)"),
                     ("Esc / h ←", "voltar aos perfis"),
                 ]
             } else {

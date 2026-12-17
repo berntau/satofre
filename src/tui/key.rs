@@ -108,10 +108,7 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     if app.tab == 4 && app.profile_open.is_none() =>
                 {
                     if let Some(p) = app.profiles.get(app.sel).cloned() {
-                        app.profile_open = Some(p.id);
-                        app.prof_lines = db::profile_lines(app.conn, p.id)?;
-                        app.sel = 0;
-                        app.offset = 0;
+                        app.set_profile_open(&p)?;
                     }
                 }
                 KeyCode::Right | KeyCode::Char('l') => {
@@ -195,6 +192,16 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                         error: None,
                     });
                 }
+                KeyCode::Char('[') if app.tab == 4 && app.profile_open.is_some() => {
+                    app.profile_year -= 1;
+                    app.sel = 0;
+                    app.offset = 0;
+                }
+                KeyCode::Char(']') if app.tab == 4 && app.profile_open.is_some() => {
+                    app.profile_year += 1;
+                    app.sel = 0;
+                    app.offset = 0;
+                }
                 KeyCode::Char('[') if app.tab == 5 => {
                     app.report_month = shift_month(&app.report_month, -1);
                 }
@@ -270,10 +277,7 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 }
                 KeyCode::Enter if app.tab == 4 && app.profile_open.is_none() => {
                     if let Some(p) = app.profiles.get(app.sel).cloned() {
-                        app.profile_open = Some(p.id);
-                        app.prof_lines = db::profile_lines(app.conn, p.id)?;
-                        app.sel = 0;
-                        app.offset = 0;
+                        app.set_profile_open(&p)?;
                     }
                 }
                 KeyCode::Char('e') if app.tab == 4 && app.profile_open.is_none() => {
@@ -294,12 +298,12 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     }
                 }
                 KeyCode::Char('e') if app.tab == 4 && app.profile_open.is_some() => {
-                    if let Some(l) = app.prof_lines.get(app.sel).cloned() {
+                    if let Some(l) = app.lines_in_profile_year().get(app.sel).cloned() {
                         next = Mode::LineForm(Box::new(app.line_form_from(&l)));
                     }
                 }
                 KeyCode::Char('d') if app.tab == 4 && app.profile_open.is_some() => {
-                    if let Some(l) = app.prof_lines.get(app.sel).cloned() {
+                    if let Some(l) = app.lines_in_profile_year().get(app.sel).cloned() {
                         next = Mode::ConfirmDelete {
                             label: format!(
                                 "Linha {} de {} ({})?",
