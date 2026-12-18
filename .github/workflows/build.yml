@@ -15,12 +15,15 @@ jobs:
         include:
           - os: windows-latest
             bin: satofre.exe
+            gui: satofre-gui.exe
             artifact: satofre-windows-x64
           - os: ubuntu-latest
             bin: satofre
+            gui: satofre-gui
             artifact: satofre-linux-x64
           - os: macos-latest
             bin: satofre
+            gui: satofre-gui
             artifact: satofre-macos-arm64
     runs-on: ${{ matrix.os }}
     steps:
@@ -28,10 +31,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
+      - run: cargo test --release --locked --lib
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}
-          path: target/release/${{ matrix.bin }}
+          path: |
+            target/release/${{ matrix.bin }}
+            target/release/${{ matrix.gui }}
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

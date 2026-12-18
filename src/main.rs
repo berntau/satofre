@@ -1,11 +1,7 @@
-mod backup;
-mod db;
-mod import;
-mod market;
-mod mcp;
-mod report;
 mod splash;
 mod tui;
+
+use satofre::{backup, db, import, market, mcp, report};
 
 use anyhow::Result;
 use std::io::IsTerminal;
@@ -113,12 +109,7 @@ fn reset_sigpipe() {
 fn reset_sigpipe() {}
 
 fn default_db_path() -> std::path::PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            return dir.join("satofre.db");
-        }
-    }
-    std::path::PathBuf::from("satofre.db")
+    satofre::service::default_db_path()
 }
 
 fn db_password(cli: &Cli) -> Result<Option<String>> {

@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chrono::{Local, Months};
+use chrono::Local;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -33,27 +33,7 @@ use key::handle_key;
 use ui::draw;
 pub(crate) use format::*;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum TxKind {
-    Expense,
-    Income,
-    Transfer,
-}
-
-impl TxKind {
-    fn label(self) -> &'static str {
-        match self {
-            TxKind::Expense => "Despesa",
-            TxKind::Income => "Receita",
-            TxKind::Transfer => "Transferência",
-        }
-    }
-    fn shift(self, d: i32) -> TxKind {
-        let arr = [TxKind::Expense, TxKind::Income, TxKind::Transfer];
-        let i = arr.iter().position(|x| *x == self).unwrap_or(0) as i32;
-        arr[((i + d).rem_euclid(3)) as usize]
-    }
-}
+use satofre::service::TxKind;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
@@ -143,7 +123,7 @@ struct FixedForm {
     error: Option<String>,
 }
 
-const ASSET_KINDS: [&str; 5] = ["Ação", "ETF", "Cripto", "Commodity", "Outro"];
+use satofre::service::ASSET_KINDS;
 const LINE_KIND_IDS: [&str; 3] = ["buy", "sell", "setup"];
 
 fn line_kind_idx(k: &str) -> usize {
@@ -681,31 +661,7 @@ impl<'a> App<'a> {
     }
 }
 
-fn fmt_input(units: i64, kind: &str) -> String {
-    if kind == "btc" {
-        format!("{:.8}", units as f64 / 1e8)
-    } else {
-        format!("{:.2}", units as f64 / 100.0)
-    }
-}
-
-fn parse_amount(s: &str) -> Option<f64> {
-    let t = s.trim().replace(',', ".");
-    let v: f64 = t.parse().ok()?;
-    if v > 0.0 && v.is_finite() {
-        Some(v)
-    } else {
-        None
-    }
-}
-
-fn to_units(v: f64, kind: &str) -> i64 {
-    if kind == "btc" {
-        (v * 1e8).round() as i64
-    } else {
-        (v * 100.0).round() as i64
-    }
-}
+use satofre::service::fmt_input;
 
 fn trunc(s: &str, max: usize) -> String {
     if s.chars().count() <= max {

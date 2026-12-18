@@ -19,6 +19,9 @@ pub(crate) use indicators::CHART_PERIODS;
 
 pub(super) fn indicator_color(zone: &str) -> Color {
     let z = zone.to_lowercase();
+    if z.contains("longe do topo") {
+        return GREEN;
+    }
     if z.contains("sobrevalorizado")
         || z.contains("sobrecomprado")
         || z.contains("topo")

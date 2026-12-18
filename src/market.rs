@@ -469,6 +469,29 @@ pub fn get(conn: &Connection, key: &str) -> Option<CacheRow> {
     .flatten()
 }
 
+/// Todas as linhas do cache (chave, linha).
+pub fn all_rows(conn: &Connection) -> Vec<(String, CacheRow)> {
+    let Ok(mut st) = conn.prepare(
+        "SELECT key, value, label, extra, source, fetched_at FROM market_cache ORDER BY key",
+    ) else {
+        return vec![];
+    };
+    st.query_map([], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            CacheRow {
+                value: r.get(1)?,
+                label: r.get(2)?,
+                extra: r.get(3)?,
+                source: r.get(4)?,
+                fetched_at: r.get(5)?,
+            },
+        ))
+    })
+    .map(|it| it.filter_map(|x| x.ok()).collect())
+    .unwrap_or_default()
+}
+
 /// "agora", "há 12 min", "há 3 h", "há 2 d".
 pub fn ago(fetched_at: &str) -> String {
     let Ok(t) = DateTime::parse_from_rfc3339(fetched_at) else {

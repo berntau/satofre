@@ -60,28 +60,7 @@ fn current_month() -> String {
     Local::now().format("%Y-%m").to_string()
 }
 
-fn profile_summary(lines: &[db::ProfileLine]) -> (i64, i64, f64) {
-    let mut qty = 0i64;
-    let mut cost = 0i64;
-    for l in lines {
-        match l.kind.as_str() {
-            "sell" => {
-                if qty > 0 {
-                    let avg = cost as f64 / qty as f64;
-                    let q = l.quantity.min(qty);
-                    cost -= (avg * q as f64).round() as i64;
-                    qty -= q;
-                }
-            }
-            _ => {
-                qty += l.quantity;
-                cost += l.amount;
-            }
-        }
-    }
-    let avg_cents_per_btc = if qty > 0 { cost as f64 / qty as f64 * 1e8 } else { 0.0 };
-    (qty, cost, avg_cents_per_btc)
-}
+use crate::service::profile_summary;
 
 // ------------------------------------------------------------------ dispatch
 
@@ -444,33 +423,16 @@ pub(super) fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<S
         "pay_fixed_expense" => {
             let name = req_str(args, "name")?;
             let month = arg_str(args, "month").map(|s| s.to_string()).unwrap_or_else(current_month);
-            let paid = db::fixed_paid_map(conn, &month)?;
             let fixed = db::fixed_expenses(conn)?
                 .into_iter()
                 .find(|f| f.name.eq_ignore_ascii_case(&name))
                 .ok_or_else(|| anyhow!("despesa fixa não encontrada: {name}"))?;
-            if paid.contains_key(&fixed.id) {
-                anyhow::bail!("'{name}' já está paga em {month}");
-            }
             let amount_units = match arg_f64(args, "amount") {
                 Some(v) => to_units(v, &fixed.account_kind),
                 None => fixed.amount,
             };
             let date = format!("{}-{:02}", month, fixed.day.clamp(1, 28));
-            let id = db::insert_tx(
-                conn,
-                &db::NewTx {
-                    date: date.clone(),
-                    description: fixed.name.clone(),
-                    category_id: fixed.category_id,
-                    account_id: fixed.account_id,
-                    amount: -amount_units,
-                    excluded: false,
-                    pair_id: None,
-                    fixed_expense_id: Some(fixed.id),
-                    fixed_ref: Some(month.clone()),
-                },
-            )?;
+            let id = crate::service::pay_fixed(conn, &fixed, &month, arg_f64(args, "amount"))?;
             Ok(json!({"transaction_id": id, "name": fixed.name, "date": date,
                 "formatted": db::fmt_amount(&fixed.account_kind, -amount_units), "month": month}).to_string())
         }

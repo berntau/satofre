@@ -1,7 +1,8 @@
 [package]
 name = "satofre"
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
+default-run = "satofre"
 
 [dependencies]
 anyhow = "1"
@@ -19,9 +20,18 @@ serde_json = "1"
 tiny_http = "0.12"
 crossterm = "0.28"
 ureq = "2"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "glow", "links", "system_fonts", "wayland", "x11"] }
+egui_plot = "0.39.0"
+rfd = "0.18.0"
+png = "0.18.1"
+egui = "0.38"
+egui_extras = "0.38"
 
 [target."cfg(unix)".dependencies]
 libc = "0.2"
 
 [build-dependencies]
 winresource = "0.1"
+
+[profile.release]
+strip = true
