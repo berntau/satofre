@@ -587,9 +587,15 @@ pub fn backfill_snapshots(conn: &Connection) -> Result<usize> {
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .filter_map(|r| r.ok())
         .collect();
+    // antes do primeiro lançamento não há patrimônio: não cria snapshots zerados
+    // (o histórico de preços baixado da internet começa em 2020)
+    let first_tx = pts.first().map(|p| p.date.clone());
     let mut added = 0usize;
     for (d, p) in rows {
         if existing.contains(&d) {
+            continue;
+        }
+        if first_tx.as_deref().map_or(true, |f| d.as_str() < f) {
             continue;
         }
         let Ok(nd) = NaiveDate::parse_from_str(&d, "%Y-%m-%d") else {

@@ -16,6 +16,7 @@ mod profiles;
 mod reports;
 mod forms;
 
+pub(crate) use reports::CHART_PERIODS;
 use shell::*;
 use dashboard::*;
 use transactions::*;
@@ -119,7 +120,10 @@ pub(super) fn draw(f: &mut Frame, app: &mut App) {
                     Style::default().fg(TEXT).add_modifier(Modifier::BOLD),
                 ));
                 if chunks[0].width >= 94 {
-                    let usd_cents = ((p / fx) * 100.0).round() as i64;
+                    let usd = crate::market::get(app.conn, "btc_usd")
+                        .map(|r| r.value)
+                        .unwrap_or(p / fx);
+                    let usd_cents = (usd * 100.0).round() as i64;
                     right.push(Span::styled("  ·  BTC/USD ", Style::default().fg(MUTED)));
                     right.push(Span::styled(
                         db::fmt_brl(usd_cents).replace("R$", "US$"),

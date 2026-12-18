@@ -142,6 +142,12 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Char(c @ '1'..='6') => {
                     app.open_tab((c as u8 - b'1') as usize);
                 }
+                KeyCode::Down | KeyCode::Char('j') if app.tab == 5 && app.report_page == 5 => {
+                    app.ind_sel = (app.ind_sel + 1).min(9);
+                }
+                KeyCode::Up | KeyCode::Char('k') if app.tab == 5 && app.report_page == 5 => {
+                    app.ind_sel = app.ind_sel.saturating_sub(1);
+                }
                 KeyCode::Down | KeyCode::Char('j') => app.move_sel(1),
                 KeyCode::Up | KeyCode::Char('k') => app.move_sel(-1),
                 KeyCode::PageDown if app.tab == 5 => {
@@ -154,6 +160,22 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::PageUp => app.move_sel(-10),
                 KeyCode::Home => app.sel = 0,
                 KeyCode::End => app.sel = app.len().saturating_sub(1),
+                KeyCode::Char('t') if app.tab == 5 && app.report_page == 5 => {
+                    use super::ui::CHART_PERIODS as P;
+                    let idx = P.iter().position(|x| *x == app.chart_days).unwrap_or(1);
+                    app.chart_days = P[(idx + 1) % P.len()];
+                    app.message = Some(match app.chart_days {
+                        0 => "gráfico: todo o histórico".into(),
+                        d => format!("gráfico: últimos {d} dias"),
+                    });
+                }
+                KeyCode::Char('u') if app.tab == 5 => {
+                    if app.offline {
+                        app.message = Some("modo offline (--offline): busca online desativada".into());
+                    } else {
+                        start_market_update(app, true);
+                    }
+                }
                 KeyCode::Char('r') => {
                     app.reload()?;
                     app.message = Some("recarregado".into());

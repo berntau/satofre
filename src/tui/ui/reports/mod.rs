@@ -6,13 +6,16 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{
-    Cell, Paragraph, Row, Table, Wrap,
+    Cell, Paragraph, Row, Table,
 };
 use ratatui::Frame;
 use super::charts::{draw_wealth_chart, month_short};
 
+mod indicators;
 mod summary;
+use indicators::draw_reports_indicadores;
 use summary::draw_reports_resumo;
+pub(crate) use indicators::CHART_PERIODS;
 
 pub(super) fn indicator_color(zone: &str) -> Color {
     let z = zone.to_lowercase();
@@ -382,72 +385,6 @@ pub(super) fn draw_reports_categories(
         )));
         f.render_widget(table, cols[1]);
     }
-}
-
-pub(super) fn draw_reports_indicadores(f: &mut Frame, app: &mut App, area: Rect) {
-    let inds = report::indicators(app.conn);
-    let chunks = Layout::vertical([Constraint::Min(5), Constraint::Length(4)]).split(area);
-    let rows: Vec<Row> = inds
-        .iter()
-        .map(|ind| {
-            let color = if ind.available {
-                indicator_color(&ind.zone)
-            } else {
-                DIM
-            };
-            Row::new(vec![
-                Cell::from(Span::styled(
-                    ind.name.to_string(),
-                    Style::default().fg(if ind.available { TEXT } else { MUTED }),
-                )),
-                cell_r(
-                    ind.value.clone(),
-                    Style::default().fg(color).add_modifier(Modifier::BOLD),
-                ),
-                Cell::from(Span::styled(
-                    ind.zone.clone(),
-                    Style::default().fg(if ind.available { MUTED } else { DIM }),
-                )),
-                Cell::from(Span::styled(
-                    trunc(&ind.detail, 48),
-                    Style::default().fg(DIM),
-                )),
-            ])
-        })
-        .collect();
-    let table = Table::new(
-        rows,
-        [
-            Constraint::Length(18),
-            Constraint::Length(14),
-            Constraint::Length(20),
-            Constraint::Min(20),
-        ],
-    )
-    .header(hdr(&[
-        ("Indicador", false),
-        ("Valor", true),
-        ("Leitura", false),
-        ("Regra / observação", false),
-    ]))
-    .block(panel_block(
-        "Indicadores do mercado BTC · calculados da série diária de preços",
-    ));
-    f.render_widget(table, chunks[0]);
-    let note = panel_block("observação");
-    let inner = note.inner(chunks[1]);
-    f.render_widget(note, chunks[1]);
-    let txt = vec![
-        Line::from(Span::styled(
-            "Indicadores de razão (Mayer, 200W MA, RSI, Pi Cycle, Puell) usam a série de preços diários; ATH do BTC usa o histórico de preços; Power Law usa USD (câmbio fx).",
-            Style::default().fg(MUTED),
-        )),
-        Line::from(Span::styled(
-            "Rainbow, Medo & Ganância e Dominância BTC dependem de busca online opt-in (fase R11) — ainda sem cache.",
-            Style::default().fg(DIM),
-        )),
-    ];
-    f.render_widget(Paragraph::new(txt).wrap(Wrap { trim: true }), inner);
 }
 
 pub(super) fn draw_reports_sats(f: &mut Frame, app: &mut App, area: Rect) {

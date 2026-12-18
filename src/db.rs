@@ -194,6 +194,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "transactions", "fixed_expense_id", "fixed_expense_id INTEGER")?;
     add_column_if_missing(conn, "transactions", "fixed_ref", "fixed_ref TEXT")?;
     add_column_if_missing(conn, "assets", "dividend_per_share", "dividend_per_share REAL")?;
+    crate::market::init_schema(conn)?;
     Ok(())
 }
 

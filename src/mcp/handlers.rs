@@ -330,6 +330,44 @@ pub(super) fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<S
             })
             .to_string())
         }
+        "get_indicators" => {
+            let inds: Vec<Value> = report::indicators(conn)
+                .iter()
+                .map(|i| {
+                    json!({
+                        "name": i.name,
+                        "value": i.value,
+                        "reading": i.zone,
+                        "detail": i.detail,
+                        "available": i.available,
+                        "source": i.source,
+                        "age": i.age,
+                        "stale": i.stale,
+                    })
+                })
+                .collect();
+            let rows = report::price_series(conn);
+            let g = |k: &str| crate::market::get(conn, k).map(|r| r.value);
+            Ok(json!({
+                "btc_brl": rows.last().map(|x| x.1),
+                "btc_usd": g("btc_usd"),
+                "usd_brl": report::fx_rate(conn, "USD"),
+                "change_pct": {
+                    "1d": report::price_change(&rows, 1),
+                    "7d": report::price_change(&rows, 7),
+                    "30d": report::price_change(&rows, 30),
+                    "1y": report::price_change(&rows, 365),
+                },
+                "daily_prices": rows.len(),
+                "last_update": crate::market::get(conn, "last_update").map(|r| r.fetched_at),
+                "indicators": inds,
+            })
+            .to_string())
+        }
+        "update_market_data" => {
+            let msg = crate::market::update(conn)?;
+            Ok(json!({ "message": msg }).to_string())
+        }
         "get_ath" => {
             let a = report::ath_and_max(conn)?;
             Ok(json!({

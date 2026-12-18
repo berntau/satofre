@@ -230,9 +230,9 @@ pub(super) fn draw_reports_resumo(
     // ---- Indicadores (resumo: 4 primeiros locais)
     let inds = report::indicators(app.conn);
     let mut ind_rows: Vec<(String, String, Option<Color>)> = Vec::new();
-    for ind in inds.iter().take(7) {
+    for ind in inds.iter() {
         let val = if ind.available {
-            format!("{} · {}", ind.value, ind.zone)
+            format!("{} · {}", ind.value.replace('.', ","), ind.zone)
         } else {
             "—".to_string()
         };
@@ -282,7 +282,14 @@ pub(super) fn draw_reports_resumo(
         draw_card(f, right[2], "▤ Seu stack", &stack_rows);
         draw_card(f, left[4], "Preços simulados", &sim_rows);
         draw_card(f, right[4], "Estatísticas", &stats_rows);
-        draw_card(f, rows[2], "Indicadores · mercado BTC", &ind_rows);
+        let ind_title = match crate::market::get(app.conn, "last_update") {
+            Some(l) => format!(
+                "Indicadores · mercado BTC · atualizado {} · detalhes na aba Indicadores",
+                crate::market::ago(&l.fetched_at)
+            ),
+            None => "Indicadores · mercado BTC · tecle u para buscar online".to_string(),
+        };
+        draw_card(f, rows[2], &ind_title, &ind_rows);
     } else {
         // terminal baixo: grade compacta com os 6 cards principais
         let cols =

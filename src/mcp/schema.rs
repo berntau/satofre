@@ -174,6 +174,16 @@ pub(super) fn tools_list() -> Value {
             }
         },
         {
+            "name": "get_indicators",
+            "description": "Indicadores do mercado BTC: Mayer Multiple, Rainbow, Medo & Ganância, Dominância, 200W MA, RSI 14M, Pi Cycle, Power Law, ATH drawdown e Puell — com leitura, fonte e idade do dado; inclui preço atual BTC/BRL, BTC/USD, USD/BRL e variações.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "update_market_data",
+            "description": "Busca online (Coinbase, Binance, Frankfurter, charts.bitcoin.com, alternative.me, CoinGecko) e grava: preço do BTC hoje, histórico diário BTC/BRL, câmbio USD e indicadores. Só faz GETs públicos.",
+            "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
             "name": "get_ath",
             "description": "Máxima histórica do patrimônio (R$) e stack máximo (sats), com datas e variação.",
             "inputSchema": { "type": "object", "properties": {} }

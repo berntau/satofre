@@ -2,9 +2,9 @@
 
 # satofre
 
-**Finanças pessoais em sats.** App local, offline, em Rust, com interface de terminal (TUI).
+**Finanças pessoais em sats.** App local, em Rust, com interface de terminal (TUI).
 
-Cada pessoa roda o seu: os dados ficam num único arquivo SQLite na sua máquina — sem nuvem, sem conta, sem telemetria. Toda despesa é convertida em satoshis pelo preço do BTC na data.
+Cada pessoa roda o seu: os dados ficam num único arquivo SQLite na sua máquina — sem nuvem, sem conta, sem telemetria. A única rede usada é a busca de cotações públicas do BTC (desligável com `--offline`). Toda despesa é convertida em satoshis pelo preço do BTC na data.
 
 > `sato` (satoshi) + `fre` (cofre).
 
@@ -79,6 +79,7 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `balance` | saldo por conta + patrimônio em R$ e em sats |
 | `price <data> <btc_brl>` | cadastra/atualiza o preço do BTC em BRL numa data |
 | `price-import <arquivo.csv>` | importa preços de BTC em lote (`date,btc_brl` por linha) |
+| `market` | busca online o preço do BTC, o histórico diário BTC/BRL, o câmbio USD e os indicadores de mercado |
 | `exclude-category <nome>` | alterna uma categoria na lista de excluídas dos relatórios analíticos |
 | `fx <moeda> <brl>` | câmbio para converter ativos em moeda estrangeira (ex.: `satofre fx USD 5.70`) |
 | `import <arquivo.csv>` | importa CSV (formato Valt ou satofre) |
@@ -91,7 +92,7 @@ Contas e categorias são criadas automaticamente a partir do arquivo. O export d
 | `mcp [--port 5200]` | sobe o servidor MCP local em `http://127.0.0.1:5200/mcp` |
 | `tui` | abre a interface no terminal |
 
-Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável). Rodar `satofre` sem comando nenhum abre a TUI.
+Opção global `--db <arquivo>` para escolher o banco (padrão: `satofre.db` ao lado do executável); `--offline` (ou `SATOFRE_OFFLINE=1`) desliga a busca de mercado da TUI. Rodar `satofre` sem comando nenhum abre a TUI.
 
 ## TUI
 
@@ -219,13 +220,43 @@ com `[` / `]`. Tudo calculado localmente a partir de transações, preços e sna
 - **Sats**: ganhos e gastos em sats por mês (fiat convertido pelo preço da data), compras,
   vendas e stack velocity
 - **Categorias**: despesas e receitas por categoria no mês selecionado
-- **Indicadores**: indicadores macro do BTC calculados da série diária de preços (`prices`) —
-  Mayer Multiple (preço ÷ SMA 200d), 200W MA Multiple (SMA 1400d), RSI mensal 14M (Wilder),
-  Pi Cycle Top (SMA 111d ÷ 2×SMA 350d), Power Law (desvio do fair value em USD), BTC ATH
-  Drawdown (queda desde o ATH de preço e dias) e Puell Multiple (emissão diária ÷ média 365d).
-  Cada linha mostra valor, leitura e regra/observação; quando falta histórico aparece
-  "precisa de X preços diários (tem N)". Rainbow Chart, Medo & Ganância e Dominância BTC
-  aparecem como pendentes de busca online opt-in (fase R11).
+- **Indicadores**: painel de mercado do BTC no mesmo modelo do Valt:
+  - faixa **Mercado BTC**: preço em R$ e US$, USD/BRL, variação 24h/7d/30d/1a, fonte e
+    "atualizado há X" (selo *DESATUALIZADO* após 24h);
+  - lista com os 10 indicadores, cada um com **escala colorida** (verde = barato,
+    cinza = neutro, laranja/vermelho = caro) e marcador `●` na posição atual, leitura e fonte;
+  - **gráfico do preço BTC/BRL** com média de 200 dias e média de 200 semanas
+    (`t` alterna 90 dias · 1 ano · 2 anos · 4 anos · tudo);
+  - painel de **detalhe** do indicador selecionado (`↑`/`↓`): regra, faixas e fonte.
+
+  Online (cache em `market_cache`): **Mayer Multiple** e **Rainbow Chart** (charts.bitcoin.com),
+  **Medo & Ganância** (alternative.me) e **Dominância BTC** (CoinGecko). Locais, sobre a série
+  diária de preços: 200W MA Multiple, RSI mensal 14M (Wilder), Pi Cycle Top, Power Law, BTC ATH
+  Drawdown e Puell Multiple. Sem rede, o Mayer cai para o cálculo local (em BRL).
+
+### Dados de mercado (online, automático)
+
+Assim como o Valt, a TUI atualiza o mercado sozinha **ao abrir e a cada 15 minutos**, numa
+thread em segundo plano (a tela não trava); `u` na aba Relatórios força a atualização e
+`satofre market` / a tool MCP `update_market_data` fazem o mesmo. Cada dado tem fonte principal
+e reserva:
+
+| Dado | Fonte | Reserva |
+|---|---|---|
+| Preço ao vivo BTC/BRL e BTC/USD | Coinbase (spot) | CoinGecko |
+| Histórico diário BTC/BRL (desde 2020) | Binance (klines 1d) | CoinGecko (365 dias) |
+| Câmbio USD→BRL | Frankfurter (BCE) | currency-api (jsDelivr) → BTC/BRL ÷ BTC/USD |
+| Mayer Multiple, Rainbow Chart | charts.bitcoin.com | cálculo local (Mayer) |
+| Medo & Ganância | alternative.me | — |
+| Dominância BTC | CoinGecko `/global` | — |
+
+- Só GETs em APIs públicas, sem chave e sem enviar nenhum dado seu.
+- A primeira busca baixa o histórico inteiro (~2.250 dias); as seguintes só os dias novos.
+- Preços cadastrados à mão para datas passadas **não são sobrescritos**; o dia de hoje recebe o
+  preço ao vivo. O câmbio `fx USD` é atualizado junto.
+- Snapshots de patrimônio só são criados a partir do primeiro lançamento (o histórico de preços
+  não gera patrimônio zerado antes disso).
+- `--offline` / `SATOFRE_OFFLINE=1` desliga a busca automática.
 
 ## Modelo de dados (SQLite)
 
@@ -233,6 +264,7 @@ com `[` / `]`. Tudo calculado localmente a partir de transações, preços e sna
 - `categories` — nome
 - `transactions` — data, descrição, categoria, conta, **valor inteiro**: centavos para fiat, sats para BTC; `excluded`
 - `prices` — data → BTC em BRL
+- `market_cache` — último valor de cada dado de mercado (chave, valor, rótulo, fonte, `fetched_at`)
 - `assets` — nome, tipo, quantidade, preço, moeda
 - `fixed_expenses` — nome, valor, dia, conta, categoria
 
@@ -301,7 +333,7 @@ No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 }
 ```
 
-**28 ferramentas:** `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
+**30 ferramentas:** `get_indicators` (indicadores + preço, variações e fonte), `update_market_data` (busca online), `get_accounts`, `get_categories`, `get_transactions` (filtros de data,
 conta, categoria, busca), `add_transaction`, `add_transfer`, `delete_transaction`, `set_price`,
 `set_fx`, `get_net_worth`, `get_month_summary`, `get_ath`, `get_monthly_totals`,
 `get_wealth_series`, `get_burn_rate`, `get_fixed_vs_variable`, `get_statistics`,
@@ -338,7 +370,7 @@ satofre --db satofre.db decrypt      # volta para texto claro
 
 ## Privacidade
 
-- 100% local e offline; sem rede, sem telemetria.
+- Dados 100% locais; sem telemetria. A rede só é usada para baixar cotações públicas (Coinbase, Binance, Frankfurter, bitcoin.com, alternative.me, CoinGecko) — nada é enviado. Use `--offline` para desligar.
 - Seus dados são o arquivo `satofre.db` — faça `satofre backup` com regularidade.
 
 ## Roadmap
@@ -351,7 +383,7 @@ satofre --db satofre.db decrypt      # volta para texto claro
 - [x] Backup criptografado (`.satofre`, Argon2id + XChaCha20-Poly1305) com export/restore
 - [x] Banco local criptografado com SQLCipher (`encrypt` / `rekey` / `decrypt`)
 - [x] Servidor MCP local (HTTP JSON-RPC) e modo privacidade (`o` oculta os valores)
-- [ ] Cotação automática do BTC (opcional, desligável)
+- [x] Cotação automática do BTC (opcional, desligável com `--offline`)
 
 ## Roadmap da aba Relatórios
 
@@ -438,7 +470,7 @@ Estrutura alvo das abas:
     (top N + outras) e tabela; suporte a categorias hierárquicas "Pai › Filho" se aplicável.
   - MCP: ferramentas para os relatórios de fluxo, categorias e sats.
 
-- [ ] **R10 — Indicadores locais (offline)**
+- [x] **R10 — Indicadores locais (offline)**
   - Nova aba **Indicadores** em formato de cards/linhas com valor, **faixa interpretativa**,
     explicação das regras e data de referência — sem depender de rede.
   - Calculados a partir de uma **série diária de preços do BTC** (`date,btc_brl,btc_usd`):
@@ -461,7 +493,7 @@ Estrutura alvo das abas:
     valores em USD (Power Law, ATH, Puell) usam a série USD ou o câmbio atual.
   - Documentar fórmulas, limiares e testes com série sintética.
 
-- [ ] **R11 — Indicadores de mercado (rede opcional + cache)**
+- [x] **R11 — Indicadores de mercado (rede + cache, job automático como no Valt)**
   - **Rainbow Chart** (zona atual e faixas, de "Fire Sale" a "Maximum Bubble Territory"),
     **Fear & Greed** (0–100 + classificação) e **Dominância do BTC** (%), com fallback opcional
     de Mayer/Rainbow em fonte externa.
@@ -495,6 +527,7 @@ Estrutura alvo das abas:
 ```
 src/
   main.rs          CLI (clap) e despacho de comandos
+  market.rs        dados de mercado online: provedores com reserva, cache e atualização
   db.rs            schema/migrações, SQLCipher, contas, transações, ativos, fixos, perfis
   import.rs        import/export CSV
   backup.rs        backup .satofre criptografado (Argon2id + XChaCha20-Poly1305)
@@ -505,7 +538,7 @@ src/
     indicators.rs  indicadores locais do BTC (Mayer, 200W MA, RSI, Pi Cycle, Power Law…)
   mcp/
     mod.rs         servidor HTTP / JSON-RPC e ciclo de vida
-    schema.rs      definição das 28 ferramentas
+    schema.rs      definição das 30 ferramentas
     handlers.rs    execução das ferramentas
   tui/
     mod.rs         App/estado, run, event_loop e helpers de entrada

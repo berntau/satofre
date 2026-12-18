@@ -1,6 +1,7 @@
 mod backup;
 mod db;
 mod import;
+mod market;
 mod mcp;
 mod report;
 mod splash;
@@ -19,6 +20,9 @@ struct Cli {
     /// Senha do banco criptografado (ou variável de ambiente SATOFRE_PASSWORD)
     #[arg(long, global = true)]
     db_password: Option<String>,
+    /// Não busca dados de mercado na internet (a TUI atualiza preço/indicadores a cada 15 min)
+    #[arg(long, global = true)]
+    offline: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -54,6 +58,8 @@ enum Cmd {
     Price { date: String, btc_brl: f64 },
     /// Define a taxa de câmbio de uma moeda para BRL (ex.: satofre fx USD 5.70)
     Fx { currency: String, brl: f64 },
+    /// Atualiza dados de mercado online: preço do BTC, histórico diário, câmbio USD e indicadores
+    Market,
     /// Importa preços do BTC em BRL de um CSV (colunas: date,btc_brl)
     PriceImport { file: String },
     /// Alterna uma categoria na lista de categorias excluídas dos relatórios analíticos
@@ -220,6 +226,7 @@ fn run_cli(cli: Cli) -> Result<()> {
         }
     }
     let mut conn = db::open(&db_path, password.as_deref())?;
+    let offline = cli.offline || std::env::var("SATOFRE_OFFLINE").is_ok_and(|v| v == "1");
     match cli.cmd.unwrap_or(Cmd::Tui) {
         Cmd::Encrypt { .. } | Cmd::Decrypt => unreachable!(),
         Cmd::Rekey { new_password } => {
@@ -287,6 +294,16 @@ fn run_cli(cli: Cli) -> Result<()> {
         Cmd::Fx { currency, brl } => {
             db::set_fx(&conn, &currency, brl)?;
             println!("câmbio {currency} = R$ {brl:.4}");
+        }
+        Cmd::Market => {
+            println!("buscando dados de mercado (Coinbase, Binance, Frankfurter, bitcoin.com, alternative.me, CoinGecko)…");
+            let msg = market::update(&conn)?;
+            println!("{msg}");
+            if let Some(r) = market::get(&conn, "last_update") {
+                if !r.extra.is_empty() {
+                    println!("avisos: {}", r.extra);
+                }
+            }
         }
         Cmd::PriceImport { file } => {
             if !std::path::Path::new(&file).exists() {
@@ -364,7 +381,7 @@ fn run_cli(cli: Cli) -> Result<()> {
             println!("backup restaurado em '{db_path}': {summary}");
             print_balance(&conn)?;
         }
-        Cmd::Tui => tui::run(&mut conn, &db_path, password.clone())?,
+        Cmd::Tui => tui::run(&mut conn, &db_path, password.clone(), offline)?,
         Cmd::Mcp { port } => mcp::serve(&conn, port)?,
     }
     let _ = report::update_snapshots(&conn);

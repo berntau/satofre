@@ -4,7 +4,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, SystemTime};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
 use crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
 };
@@ -291,6 +292,13 @@ struct App<'a> {
     mcp_stop: Option<Arc<AtomicBool>>,
     mcp_handle: Option<JoinHandle<()>>,
     db_stamp: Option<(SystemTime, u64)>,
+    /// job de dados de mercado (Coinbase/Binance/bitcoin.com/...) em segundo plano
+    market_rx: Option<mpsc::Receiver<Result<String, String>>>,
+    market_last_try: Option<Instant>,
+    offline: bool,
+    /// Relatórios › Indicadores: linha selecionada e período do gráfico (dias; 0 = tudo)
+    ind_sel: usize,
+    chart_days: usize,
 }
 
 fn file_stamp(path: &str) -> Option<(SystemTime, u64)> {
@@ -349,6 +357,11 @@ impl<'a> App<'a> {
             mcp_stop: None,
             mcp_handle: None,
             db_stamp: None,
+            market_rx: None,
+            market_last_try: None,
+            offline: false,
+            ind_sel: 0,
+            chart_days: 365,
         };
         a.reload()?;
         Ok(a)
@@ -746,7 +759,64 @@ fn toggle_mcp(app: &mut App) {
     }
 }
 
-pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) -> Result<()> {
+/// Dispara a atualização de mercado numa thread (conexão própria ao banco).
+fn start_market_update(app: &mut App, manual: bool) {
+    if app.market_rx.is_some() {
+        if manual {
+            app.message = Some("atualização de mercado já em andamento…".into());
+        }
+        return;
+    }
+    if app.db_path.is_empty() {
+        return;
+    }
+    let (tx, rx) = mpsc::channel();
+    let path = app.db_path.clone();
+    let pw = app.db_password.clone();
+    std::thread::spawn(move || {
+        let r = db::open(&path, pw.as_deref())
+            .and_then(|c| crate::market::update(&c))
+            .map_err(|e| e.to_string());
+        let _ = tx.send(r);
+    });
+    app.market_rx = Some(rx);
+    app.market_last_try = Some(Instant::now());
+    if manual {
+        app.message = Some("buscando preço e indicadores…".into());
+    }
+}
+
+fn poll_market(app: &mut App) {
+    if let Some(rx) = &app.market_rx {
+        match rx.try_recv() {
+            Ok(r) => {
+                app.market_rx = None;
+                app.message = Some(match r {
+                    Ok(m) => format!("mercado atualizado: {m}"),
+                    Err(e) => format!("mercado: {}", trunc(&e, 120)),
+                });
+                if let Ok(()) = app.reload() {
+                    app.db_stamp = file_stamp(&app.db_path);
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => app.market_rx = None,
+        }
+        return;
+    }
+    if app.offline {
+        return;
+    }
+    let interval = Duration::from_secs(crate::market::AUTO_INTERVAL_SECS);
+    let waited = app.market_last_try.map_or(true, |t| t.elapsed() >= interval);
+    if waited && crate::market::due(app.conn) {
+        start_market_update(app, false);
+    } else if waited {
+        app.market_last_try = Some(Instant::now());
+    }
+}
+
+pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>, offline: bool) -> Result<()> {
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture, SetTitle("satofre"))?;
@@ -757,6 +827,7 @@ pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>) ->
     app.db_path = db_path.to_string();
     app.db_password = db_password;
     app.db_stamp = file_stamp(db_path);
+    app.offline = offline;
     let res = event_loop(&mut terminal, &mut app);
 
     // desliga o MCP ao sair
@@ -799,6 +870,8 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<std::io::Stdout>>, app: &
                 _ => {}
             }
         }
+
+        poll_market(app);
 
         // alteração externa (MCP em thread, CLI, outro processo): recarrega sozinho
         let cur = file_stamp(&app.db_path);

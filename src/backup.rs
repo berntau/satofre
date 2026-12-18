@@ -48,6 +48,10 @@ const TABLES: &[(&str, &[&str])] = &[
         &["date", "fiat_cents", "btc_sats", "assets_cents", "btc_brl", "total_cents"],
     ),
     ("excluded_categories", &["name"]),
+    (
+        "market_cache",
+        &["key", "value", "label", "extra", "source", "fetched_at"],
+    ),
     ("profiles", &["id", "name", "visible"]),
     (
         "profile_lines",

@@ -385,6 +385,9 @@ pub(super) fn footer_hints(app: &App) -> &'static str {
         Mode::Normal if app.tab == 4 => {
             "a novo perfil · e renomear · d excluir · Enter/→ abrir perfil"
         }
+        Mode::Normal if app.tab == 5 && app.report_page == 5 => {
+            "h l ← → páginas · ↑↓ indicador · t período do gráfico · u atualizar mercado · Tab menu"
+        }
         Mode::Normal if app.tab == 5 && app.report_page == 1 => {
             "h l ← → · PgUp/PgDn páginas · t período · [ ] mês · Tab menu"
         }
@@ -480,7 +483,9 @@ pub(super) fn current_tab_help(app: &App) -> Vec<(&'static str, &'static str)> {
             ("h l ← →", "página anterior / próxima"),
             ("PgUp / PgDn", "página anterior / próxima"),
             ("[ ]", "mudar o mês dos relatórios"),
-            ("t", "período do gráfico (em Patrimônio)"),
+            ("t", "período do gráfico (Patrimônio e Indicadores)"),
+            ("↑ ↓ / j k", "seleciona o indicador (em Indicadores)"),
+            ("u", "atualizar preço, histórico e indicadores online agora"),
         ],
         _ => vec![],
     }
