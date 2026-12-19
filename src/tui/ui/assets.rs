@@ -240,7 +240,7 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
                 Some(GREEN),
             ),
             (
-                "Por mês (~21 dias)".into(),
+                "Por mês".into(),
                 v_brl(false, (div_brl * 100.0 * satofre::service::TRADING_DAYS_PER_MONTH).round() as i64),
                 Some(GREEN),
             ),
