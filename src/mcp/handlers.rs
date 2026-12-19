@@ -480,9 +480,32 @@ pub(super) fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<S
                 .find(|a| a.name.eq_ignore_ascii_case(&name))
                 .ok_or_else(|| anyhow!("ativo não encontrado: {name}"))?;
             db::update_asset(conn, a.id, &a.name, &a.kind, a.quantity, a.price, &a.currency, div)?;
+            // crédito automático: credit_account ("" desliga) e since (YYYY-MM-DD, padrão hoje)
+            if let Some(acc_name) = arg_str(args, "credit_account") {
+                if acc_name.trim().is_empty() {
+                    db::set_asset_dividend_account(conn, a.id, None, None)?;
+                } else {
+                    if div <= 0.0 {
+                        anyhow::bail!("dividend_per_share precisa ser > 0 para creditar todo dia");
+                    }
+                    let acc = db::accounts_lite(conn)?
+                        .into_iter()
+                        .find(|x| x.name.eq_ignore_ascii_case(acc_name.trim()))
+                        .ok_or_else(|| anyhow!("conta não encontrada: {acc_name}"))?;
+                    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+                    let since = arg_str(args, "since").unwrap_or(&today).to_string();
+                    chrono::NaiveDate::parse_from_str(&since, "%Y-%m-%d")
+                        .map_err(|_| anyhow!("since inválido (use YYYY-MM-DD)"))?;
+                    db::set_asset_dividend_account(conn, a.id, Some(acc.id), Some(&since))?;
+                }
+            }
+            let credited = crate::service::credit_dividends(conn, chrono::Local::now().date_naive())?;
             let (brl, sats) = report::daily_dividend(conn);
+            let a = db::assets(conn)?.into_iter().find(|x| x.id == a.id).unwrap();
             Ok(json!({"name": a.name, "dividend_per_share": div, "currency": a.currency,
-                "total_daily_brl": brl, "total_daily_sats": sats}).to_string())
+                "total_daily_brl": brl, "total_daily_sats": sats,
+                "credit_account_id": a.dividend_account_id, "credit_since": a.dividend_since,
+                "credited_now": credited}).to_string())
         }
         "add_asset" => {
             let name = req_str(args, "name")?;

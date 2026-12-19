@@ -152,6 +152,8 @@ struct AssetForm {
     price: String,
     currency: String,
     dividend: String,
+    /// conta que recebe o dividendo todo dia (None = não creditar)
+    div_account: Option<i64>,
     focus: usize,
     error: Option<String>,
 }
@@ -602,6 +604,7 @@ impl<'a> App<'a> {
             price: String::new(),
             currency: "USD".into(),
             dividend: String::new(),
+            div_account: None,
             focus: 0,
             error: None,
         }
@@ -620,6 +623,7 @@ impl<'a> App<'a> {
             } else {
                 String::new()
             },
+            div_account: a.dividend_account_id,
             focus: 0,
             error: None,
         }
@@ -745,7 +749,14 @@ fn start_market_update(app: &mut App, manual: bool) {
     let pw = app.db_password.clone();
     std::thread::spawn(move || {
         let r = db::open(&path, pw.as_deref())
-            .and_then(|c| crate::market::update(&c))
+            .and_then(|c| {
+                let m = crate::market::update(&c);
+                // preço novo (ou dia novo): credita os dividendos pendentes
+                match (m, satofre::service::credit_dividends_today(&c)) {
+                    (Ok(m), Some(d)) => Ok(format!("{m} · {d}")),
+                    (m, _) => m,
+                }
+            })
             .map_err(|e| e.to_string());
         let _ = tx.send(r);
     });
@@ -793,7 +804,11 @@ pub fn run(conn: &mut Connection, db_path: &str, db_password: Option<String>, of
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
+    let div_msg = satofre::service::credit_dividends_today(conn);
     let mut app = App::new(conn)?;
+    if div_msg.is_some() {
+        app.message = div_msg;
+    }
     app.db_path = db_path.to_string();
     app.db_password = db_password;
     app.db_stamp = file_stamp(db_path);

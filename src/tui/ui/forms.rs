@@ -151,8 +151,8 @@ pub(super) fn draw_fixed_form(f: &mut Frame, app: &App, fm: &FixedForm) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
-pub(super) fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
-    let area = centered_rect(f.area(), 64, 12);
+pub(super) fn draw_asset_form(f: &mut Frame, app: &App, fm: &AssetForm) {
+    let area = centered_rect(f.area(), 64, 14);
     f.render_widget(Clear, area);
     let title = if fm.editing_id.is_some() {
         "Editar ativo"
@@ -169,6 +169,7 @@ pub(super) fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
         "Preço",
         "Moeda",
         "Div./ação/dia",
+        "Creditar em",
     ];
     let mut lines: Vec<Line> = Vec::new();
     for (i, lab) in labels.iter().enumerate() {
@@ -183,14 +184,30 @@ pub(super) fn draw_asset_form(f: &mut Frame, _app: &App, fm: &AssetForm) {
             2 => input_span(&fm.quantity, is_f, true),
             3 => input_span(&fm.price, is_f, true),
             4 => input_span(&fm.currency, is_f, true),
-            _ => input_span(
+            5 => input_span(
                 if fm.dividend.is_empty() { "0" } else { &fm.dividend },
                 is_f,
                 true,
             ),
+            _ => {
+                let acc = fm
+                    .div_account
+                    .and_then(|id| app.accounts_lite.iter().find(|a| a.id == id))
+                    .map(|a| a.name.as_str())
+                    .unwrap_or("não creditar");
+                input_span(&format!("‹ {acc} ›"), is_f, false)
+            }
         };
         lines.push(Line::from(vec![label_span(lab, is_f), value]));
     }
+    lines.push(Line::from(Span::styled(
+        if fm.div_account.is_some() {
+            "lança o dividendo estimado todo dia nessa conta"
+        } else {
+            "← → escolhe a conta que recebe o dividendo todo dia"
+        },
+        Style::default().fg(DIM),
+    )));
     if let Some(err) = &fm.error {
         lines.push(Line::from(Span::styled(
             format!("! {err}"),

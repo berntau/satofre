@@ -62,6 +62,7 @@ pub(super) fn save_asset_form(app: &mut App, f: &mut AssetForm) -> Result<String
         price: f.price.clone(),
         currency: f.currency.clone(),
         dividend: f.dividend.clone(),
+        dividend_account: f.div_account,
     };
     let msg = service::save_asset(app.conn, &input)?;
     app.reload()?;

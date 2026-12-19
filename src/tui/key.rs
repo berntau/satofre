@@ -745,11 +745,11 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
             match k.code {
                 KeyCode::Esc => keep = false,
                 KeyCode::Tab | KeyCode::Down => {
-                    f.focus = (f.focus + 1) % 6;
+                    f.focus = (f.focus + 1) % 7;
                     f.error = None;
                 }
                 KeyCode::BackTab | KeyCode::Up => {
-                    f.focus = (f.focus + 5) % 6;
+                    f.focus = (f.focus + 6) % 7;
                     f.error = None;
                 }
                 KeyCode::Enter => match save_asset_form(app, &mut f) {
@@ -764,9 +764,13 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                     let n = ASSET_KINDS.len() as i32;
                     f.kind_idx = ((f.kind_idx as i32 + d).rem_euclid(n)) as usize;
                 }
+                KeyCode::Left | KeyCode::Right if f.focus == 6 => {
+                    f.div_account = cycle_div_account(app, f.div_account, k.code == KeyCode::Right);
+                }
                 KeyCode::Char(' ') => match f.focus {
                     0 => f.name.push(' '),
                     1 => f.kind_idx = (f.kind_idx + 1) % ASSET_KINDS.len(),
+                    6 => f.div_account = cycle_div_account(app, f.div_account, true),
                     _ => {}
                 },
                 KeyCode::Backspace => match f.focus {
@@ -1048,3 +1052,12 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
     }
 }
 
+
+/// Opções de "Creditar em": nenhuma conta, depois cada conta (bitcoin primeiro).
+fn cycle_div_account(app: &App, cur: Option<i64>, forward: bool) -> Option<i64> {
+    let mut opts: Vec<Option<i64>> = vec![None];
+    opts.extend(app.accounts_lite.iter().map(|a| Some(a.id)));
+    let i = opts.iter().position(|o| *o == cur).unwrap_or(0) as i32;
+    let n = opts.len() as i32;
+    opts[(i + if forward { 1 } else { -1 }).rem_euclid(n) as usize]
+}

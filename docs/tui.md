@@ -95,6 +95,14 @@ um com cor própria): cada card mostra Qtd, Preço, Valor, Div./dia e `✓ inclu
 e o último preço do BTC). `a` novo ativo · `e` editar · `p` atualizar preço · `d` excluir ·
 `↑↓`/`j k` percorre os cards (grade rola com muitos ativos).
 
+**Dividendo automático:** no formulário do ativo (`a`/`e`), preencha *Div./ação/dia* e escolha
+em *Creditar em* (`←`/`→`) a conta que recebe. A partir desse dia o app lança sozinho
+`Dividendos <ativo> (dd/mm)`, em Rendimentos, com o valor estimado (quantidade × dividendo ×
+câmbio, convertido pelo preço do BTC do dia se a conta for bitcoin). Roda ao abrir e a cada
+atualização de mercado, preenche os dias em que o app ficou fechado e pula os dias já lançados à
+mão. Para acertar o valor real, edite o lançamento; um crédito apagado não volta. O título do card
+mostra `↻ conta` quando está ligado.
+
 **Preço Médio** (aba 5): crie um perfil (ex.: `Bitcoin`) e cadastre as linhas — Compra, Venda ou
 Posição inicial — com data, quantidade em sats e valor em R$. Dentro do perfil (Enter/→):
 - barra com nome do perfil e **ano** (`[`/`]` troca o ano; a tabela e o resumo mensal seguem o ano);

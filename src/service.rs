@@ -338,6 +338,8 @@ pub struct AssetInput {
     pub price: String,
     pub currency: String,
     pub dividend: String,
+    /// conta que recebe o dividendo todo dia (None = sem crédito automático)
+    pub dividend_account: Option<i64>,
 }
 
 fn parse_nonneg(s: &str, what: &str, example: &str) -> Result<f64> {
@@ -369,13 +371,123 @@ pub fn save_asset(conn: &Connection, f: &AssetInput) -> Result<String> {
         parse_nonneg(&f.dividend, "dividendo", "0,0502")?
     };
     let kind = if ASSET_KINDS.contains(&f.kind.as_str()) { f.kind.as_str() } else { "Outro" };
-    match f.editing_id {
-        Some(id) => db::update_asset(conn, id, &name, kind, quantity, price, &currency, dividend)?,
-        None => {
-            db::insert_asset(conn, &name, kind, quantity, price, &currency, dividend)?;
+    if f.dividend_account.is_some() && dividend <= 0.0 {
+        bail!("informe o dividendo por ação para creditar todo dia");
+    }
+    if let Some(acc) = f.dividend_account {
+        if !db::accounts_lite(conn)?.iter().any(|a| a.id == acc) {
+            bail!("conta do dividendo não encontrada");
         }
     }
+    let id = match f.editing_id {
+        Some(id) => {
+            db::update_asset(conn, id, &name, kind, quantity, price, &currency, dividend)?;
+            id
+        }
+        None => db::insert_asset(conn, &name, kind, quantity, price, &currency, dividend)?,
+    };
+    let before = db::assets(conn)?.into_iter().find(|a| a.id == id).and_then(|a| a.dividend_account_id);
+    if before != f.dividend_account {
+        // ligou ou trocou de conta: credita a partir de hoje; desligou: limpa
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let since = f.dividend_account.map(|_| today);
+        db::set_asset_dividend_account(conn, id, f.dividend_account, since.as_deref())?;
+    }
     Ok(format!("ativo salvo: {name}"))
+}
+
+/// Credita os dividendos até hoje (hora local). Mensagem curta para o rodapé, se lançou algo.
+pub fn credit_dividends_today(conn: &Connection) -> Option<String> {
+    match credit_dividends(conn, chrono::Local::now().date_naive()) {
+        Ok(0) => None,
+        Ok(1) => Some("1 dividendo lançado".into()),
+        Ok(n) => Some(format!("{n} dividendos lançados")),
+        Err(e) => Some(format!("dividendos: {e}")),
+    }
+}
+
+/// Lança os dividendos diários dos ativos com crédito automático, de
+/// `dividend_since` (ou do dia seguinte ao último processado) até `today`.
+///
+/// Valor estimado: quantidade × dividendo por ação, convertido pelo câmbio `fx`
+/// e pelo preço do BTC do dia (conta bitcoin) ou em reais (conta fiat BRL).
+/// Pula o dia se já houver um lançamento de dividendo desse ativo nessa conta
+/// (ex.: lançado à mão). Dias processados não voltam: apagar um crédito é
+/// definitivo. Devolve quantos lançamentos foram criados.
+pub fn credit_dividends(conn: &Connection, today: chrono::NaiveDate) -> Result<usize> {
+    const MAX_DAYS: i64 = 400;
+    let accounts = db::accounts_lite(conn)?;
+    let mut created = 0;
+    for a in db::assets(conn)? {
+        let (Some(acc_id), Some(since)) = (a.dividend_account_id, a.dividend_since.as_deref()) else {
+            continue;
+        };
+        if a.dividend_per_share <= 0.0 || a.quantity <= 0.0 {
+            continue;
+        }
+        let Some(acc) = accounts.iter().find(|x| x.id == acc_id) else { continue };
+        let Ok(since) = chrono::NaiveDate::parse_from_str(since, "%Y-%m-%d") else { continue };
+        let mut day = match a.dividend_last.as_deref().and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok()) {
+            Some(last) => (last + chrono::Duration::days(1)).max(since),
+            None => since,
+        };
+        day = day.max(today - chrono::Duration::days(MAX_DAYS));
+        let rate = if a.currency.eq_ignore_ascii_case("BRL") {
+            Some(1.0)
+        } else {
+            crate::report::fx_rate(conn, &a.currency)
+        };
+        let Some(rate) = rate else { continue }; // sem câmbio: tenta de novo depois
+        let brl_per_day = a.quantity * a.dividend_per_share * rate;
+        let cat = db::get_or_create_category(conn, "Rendimentos")?;
+        let mut last_done: Option<chrono::NaiveDate> = None;
+        while day <= today {
+            let date = day.format("%Y-%m-%d").to_string();
+            let amount = if acc.kind == "btc" {
+                match crate::report::price_on(conn, &date).filter(|p| *p > 0.0) {
+                    Some(p) => (brl_per_day / p * 1e8).round() as i64,
+                    None => break, // sem preço do BTC: para e tenta de novo depois
+                }
+            } else if acc.currency.eq_ignore_ascii_case("BRL") {
+                (brl_per_day * 100.0).round() as i64
+            } else {
+                match crate::report::fx_rate(conn, &acc.currency).filter(|r| *r > 0.0) {
+                    Some(r) => (brl_per_day / r * 100.0).round() as i64,
+                    None => break,
+                }
+            };
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM transactions WHERE date=?1 AND (asset_id=?2 OR
+                   (account_id=?3 AND lower(description) LIKE 'dividend%' AND description LIKE '%' || ?4 || '%')))",
+                rusqlite::params![date, a.id, acc_id, a.name],
+                |r| r.get(0),
+            )?;
+            if !exists && amount > 0 {
+                let id = db::insert_tx(
+                    conn,
+                    &db::NewTx {
+                        date: date.clone(),
+                        description: format!("Dividendos {} ({})", a.name, day.format("%d/%m")),
+                        category_id: Some(cat),
+                        account_id: acc_id,
+                        amount,
+                        excluded: false,
+                        pair_id: None,
+                        fixed_expense_id: None,
+                        fixed_ref: None,
+                    },
+                )?;
+                db::set_tx_asset(conn, id, a.id)?;
+                created += 1;
+            }
+            last_done = Some(day);
+            day += chrono::Duration::days(1);
+        }
+        if let Some(d) = last_done {
+            db::set_asset_dividend_last(conn, a.id, &d.format("%Y-%m-%d").to_string())?;
+        }
+    }
+    Ok(created)
 }
 
 /// Valor de um ativo em centavos de BRL (câmbio `fx`; sem câmbio, 0).
@@ -648,6 +760,68 @@ mod tests {
         assert_eq!(qty, 150_000);
         assert_eq!(cost, 60_000);
         assert!((avg - 40_000_000.0).abs() < 1.0); // R$ 400.000,00 por BTC
+    }
+
+    fn sata(c: &Connection, account: Option<i64>) -> AssetInput {
+        AssetInput {
+            editing_id: None,
+            name: "SATA".into(),
+            kind: "Ação".into(),
+            quantity: "3,367".into(),
+            price: "70".into(),
+            currency: "USD".into(),
+            dividend: "0,0502".into(),
+            dividend_account: account.map(|_| acc(c, "Carteira")),
+        }
+    }
+
+    #[test]
+    fn dividendo_diario_automatico() {
+        let c = mem();
+        db::set_fx(&c, "USD", 5.54).unwrap();
+        c.execute("INSERT INTO prices(date, btc_brl) VALUES ('2026-12-01', 253164.0)", []).unwrap();
+        save_asset(&c, &sata(&c, Some(1))).unwrap();
+        let id = db::assets(&c).unwrap()[0].id;
+        // simula ligado desde 16/12, com 16/12 já lançado à mão
+        db::set_asset_dividend_account(&c, id, Some(acc(&c, "Carteira")), Some("2026-12-16")).unwrap();
+        db::insert_tx(&c, &db::NewTx {
+            date: "2026-12-16".into(),
+            description: "Dividendos SATA (16/12)".into(),
+            category_id: None,
+            account_id: acc(&c, "Carteira"),
+            amount: 386,
+            excluded: false,
+            pair_id: None,
+            fixed_expense_id: None,
+            fixed_ref: None,
+        })
+        .unwrap();
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 3); // 17, 18, 19
+        let txs = db::transactions(&c).unwrap();
+        let auto: Vec<_> = txs.iter().filter(|t| t.date == "2026-12-18").collect();
+        assert_eq!(auto.len(), 1);
+        assert_eq!(auto[0].amount, 370); // 3,367 × 0,0502 × 5,54 ÷ 253.164 × 1e8
+        assert_eq!(auto[0].description, "Dividendos SATA (18/12)");
+        // idempotente: rodar de novo não duplica
+        assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 0);
+        // apagou um crédito: não volta
+        db::delete_tx(&c, auto[0].id).unwrap();
+        assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 0);
+        // dia seguinte credita só o novo
+        assert_eq!(credit_dividends(&c, d("2026-12-20")).unwrap(), 1);
+    }
+
+    #[test]
+    fn dividendo_automatico_exige_valor() {
+        let c = mem();
+        let mut f = sata(&c, Some(1));
+        f.dividend = "".into();
+        assert!(save_asset(&c, &f).is_err());
+        // desligado não credita nada
+        save_asset(&c, &sata(&c, None)).unwrap();
+        let today = chrono::Local::now().date_naive();
+        assert_eq!(credit_dividends(&c, today).unwrap(), 0);
     }
 
     #[test]

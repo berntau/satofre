@@ -231,12 +231,14 @@ pub(super) fn tools_list() -> Value {
         },
         {
             "name": "set_asset_dividend",
-            "description": "Define o dividendo por ação POR DIA de um ativo, na moeda do ativo (ex.: SATA = 0.0502 USD/dia). Use 0 para zerar. O app estima o total diário em R$ e sats.",
+            "description": "Define o dividendo por ação POR DIA de um ativo, na moeda do ativo (ex.: SATA = 0.0502 USD/dia). Use 0 para zerar. O app estima o total diário em R$ e sats. Com credit_account, o app lança sozinho todo dia o dividendo estimado nessa conta (categoria Rendimentos), a partir de since; dias já lançados à mão são pulados.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "name": { "type": "string" },
-                    "dividend_per_share": { "type": "number" }
+                    "dividend_per_share": { "type": "number" },
+                    "credit_account": { "type": "string", "description": "opcional: conta que recebe o dividendo todo dia (ex.: Roxom); \"\" desliga" },
+                    "since": { "type": "string", "description": "opcional: primeiro dia a creditar, YYYY-MM-DD (padrão: hoje)" }
                 },
                 "required": ["name", "dividend_per_share"]
             }

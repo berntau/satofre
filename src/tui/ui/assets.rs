@@ -66,6 +66,7 @@ fn draw_asset_card(
     selected: bool,
     rate: Option<f64>,
     btc_price: Option<f64>,
+    credit_to: Option<&str>,
 ) {
     if area.width < 12 || area.height < 3 {
         return;
@@ -84,7 +85,10 @@ fn draw_asset_card(
         .style(Style::default().bg(PANEL).fg(TEXT))
         .padding(Padding::horizontal(1))
         .title(Span::styled(
-            format!(" {} · {} ", a.name, a.kind),
+            match credit_to {
+                Some(acc) => format!(" {} · {} · ↻ {} ", a.name, a.kind, acc),
+                None => format!(" {} · {} ", a.name, a.kind),
+            },
             title_style,
         ));
     let inner = block.inner(area);
@@ -301,6 +305,10 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             report::fx_rate(app.conn, &a.currency)
         };
-        draw_asset_card(f, card_area, a, idx == app.sel, rate, price);
+        let credit_to = a
+            .dividend_account_id
+            .and_then(|id| app.accounts_lite.iter().find(|x| x.id == id))
+            .map(|x| x.name.as_str());
+        draw_asset_card(f, card_area, a, idx == app.sel, rate, price, credit_to);
     }
 }

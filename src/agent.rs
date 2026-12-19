@@ -39,7 +39,11 @@ se faltar valor, conta ou data, pergunte (data padrão: hoje). \
 Mostre o lançamento proposto (data, descrição, valor, conta, categoria) e só grave depois \
 que o usuário confirmar. Despesa é valor negativo; o valor vai na moeda da conta \
 (reais para fiat, BTC para conta bitcoin). Compra de BTC é transferência (add_transfer). \
-Para pagar uma despesa fixa do mês use pay_fixed_expense. Responda em português, curto."
+Para pagar uma despesa fixa do mês use pay_fixed_expense. \
+Dividendos diários de ativos com crédito automático (set_asset_dividend com credit_account) são \
+lançados sozinhos com valor estimado; para corrigir um dia, apague o lançamento automático \
+(delete_transaction) e lance o valor real com a descrição 'Dividendos <ativo> (dd/mm)'. \
+Responda em português, curto."
     )
 }
 

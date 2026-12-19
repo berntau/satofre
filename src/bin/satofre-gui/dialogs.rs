@@ -136,6 +136,7 @@ pub fn new_asset() -> Dialog {
             price: String::new(),
             currency: "USD".into(),
             dividend: String::new(),
+            dividend_account: None,
         },
         err: None,
     }
@@ -151,6 +152,7 @@ pub fn edit_asset(a: &db::AssetRow) -> Dialog {
             price: fmt::dec(a.price, 2),
             currency: a.currency.clone(),
             dividend: if a.dividend_per_share > 0.0 { fmt::dec(a.dividend_per_share, 4) } else { String::new() },
+            dividend_account: a.dividend_account_id,
         },
         err: None,
     }
@@ -497,7 +499,27 @@ pub fn show(app: &mut SatofreApp, ui: &mut Ui) {
                     field_label(ui, "Dividendo / dia");
                     text(ui, &mut input.dividend, "opcional, por ação, ex.: 0,0502");
                     ui.end_row();
+                    field_label(ui, "Creditar todo dia em");
+                    let cur = input
+                        .dividend_account
+                        .and_then(|id| accounts.iter().find(|a| a.id == id))
+                        .map(|a| a.name.clone())
+                        .unwrap_or_else(|| "não creditar".into());
+                    egui::ComboBox::from_id_salt("adivacc").selected_text(cur).width(ui.available_width()).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut input.dividend_account, None, "não creditar");
+                        for a in &accounts {
+                            ui.selectable_value(&mut input.dividend_account, Some(a.id), a.name.as_str());
+                        }
+                    });
+                    ui.end_row();
                 });
+                if input.dividend_account.is_some() {
+                    ui.label(
+                        RichText::new("Lança todo dia o dividendo estimado (quantidade × dividendo, no preço do BTC do dia). Edite o lançamento quando souber o valor exato.")
+                            .small()
+                            .color(MUTED),
+                    );
+                }
                 error(ui, err);
                 let (save, cancel) = buttons(ui, "Salvar");
                 if cancel {

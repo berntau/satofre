@@ -194,6 +194,11 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     add_column_if_missing(conn, "transactions", "fixed_expense_id", "fixed_expense_id INTEGER")?;
     add_column_if_missing(conn, "transactions", "fixed_ref", "fixed_ref TEXT")?;
     add_column_if_missing(conn, "assets", "dividend_per_share", "dividend_per_share REAL")?;
+    // crédito automático de dividendos: conta que recebe, início e último dia processado
+    add_column_if_missing(conn, "assets", "dividend_account_id", "dividend_account_id INTEGER")?;
+    add_column_if_missing(conn, "assets", "dividend_since", "dividend_since TEXT")?;
+    add_column_if_missing(conn, "assets", "dividend_last", "dividend_last TEXT")?;
+    add_column_if_missing(conn, "transactions", "asset_id", "asset_id INTEGER")?;
     crate::market::init_schema(conn)?;
     Ok(())
 }
@@ -450,11 +455,18 @@ pub struct AssetRow {
     pub price: f64,
     pub currency: String,
     pub dividend_per_share: f64,
+    /// conta que recebe o dividendo automático (None = desligado)
+    pub dividend_account_id: Option<i64>,
+    /// primeiro dia a creditar (YYYY-MM-DD)
+    pub dividend_since: Option<String>,
+    /// último dia já processado (YYYY-MM-DD)
+    pub dividend_last: Option<String>,
 }
 
 pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
     let mut stmt = conn.prepare(
-        "SELECT id, name, kind, quantity, price, currency, dividend_per_share FROM assets ORDER BY name",
+        "SELECT id, name, kind, quantity, price, currency, dividend_per_share,
+                dividend_account_id, dividend_since, dividend_last FROM assets ORDER BY name",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(AssetRow {
@@ -465,6 +477,9 @@ pub fn assets(conn: &Connection) -> Result<Vec<AssetRow>> {
             price: r.get(4)?,
             currency: r.get(5)?,
             dividend_per_share: r.get::<_, Option<f64>>(6)?.unwrap_or(0.0),
+            dividend_account_id: r.get(7)?,
+            dividend_since: r.get(8)?,
+            dividend_last: r.get(9)?,
         })
     })?;
     Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
@@ -500,6 +515,30 @@ pub fn update_asset(
         "UPDATE assets SET name=?1, kind=?2, quantity=?3, price=?4, currency=?5, dividend_per_share=?6 WHERE id=?7",
         params![name, kind, quantity, price, currency, dividend_per_share, id],
     )?;
+    Ok(())
+}
+
+/// Liga/desliga o crédito automático de dividendos de um ativo.
+pub fn set_asset_dividend_account(
+    conn: &Connection,
+    id: i64,
+    account_id: Option<i64>,
+    since: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE assets SET dividend_account_id=?1, dividend_since=?2, dividend_last=NULL WHERE id=?3",
+        params![account_id, since, id],
+    )?;
+    Ok(())
+}
+
+pub fn set_asset_dividend_last(conn: &Connection, id: i64, last: &str) -> Result<()> {
+    conn.execute("UPDATE assets SET dividend_last=?1 WHERE id=?2", params![last, id])?;
+    Ok(())
+}
+
+pub fn set_tx_asset(conn: &Connection, tx_id: i64, asset_id: i64) -> Result<()> {
+    conn.execute("UPDATE transactions SET asset_id=?1 WHERE id=?2", params![asset_id, tx_id])?;
     Ok(())
 }
 

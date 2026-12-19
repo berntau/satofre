@@ -301,12 +301,16 @@ impl SatofreApp {
         match db::open(&self.db_path, pw.as_deref()) {
             Ok(c) => {
                 let _ = report::update_snapshots(&c);
+                let div_msg = service::credit_dividends_today(&c);
                 self.conn = Some(c);
                 self.password = pw;
                 self.unlock_err = None;
                 self.unlock_pw.clear();
                 self.offline = self.offline || setting(self.conn.as_ref().unwrap(), "offline") == Some("1".into());
                 self.reload();
+                if let Some(m) = div_msg {
+                    self.notify(m);
+                }
                 if let Ok(s) = std::env::var("SATOFRE_GUI_DIALOG") {
                     self.dialog = crate::dialogs::open_spec(self, &s);
                 }
@@ -394,7 +398,14 @@ impl SatofreApp {
         let pw = self.password.clone();
         std::thread::spawn(move || {
             let r = db::open(&path, pw.as_deref())
-                .and_then(|c| market::update(&c))
+                .and_then(|c| {
+                    let m = market::update(&c);
+                    // preço novo (ou dia novo): credita os dividendos pendentes
+                    match (m, service::credit_dividends_today(&c)) {
+                        (Ok(m), Some(d)) => Ok(format!("{m} · {d}")),
+                        (m, _) => m,
+                    }
+                })
                 .map_err(|e| e.to_string());
             let _ = tx.send(r);
         });
