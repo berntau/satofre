@@ -534,23 +534,57 @@ impl SatofreApp {
                 }
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).small().color(DIM));
-                    let (txt, col) = if self.mcp.is_some() {
-                        (format!("● MCP ligado :{}", self.mcp_port), GREEN)
-                    } else {
-                        ("○ MCP desligado".to_string(), DIM)
-                    };
-                    if ui
-                        .add(egui::Button::new(RichText::new(txt).small().color(col)).frame(false))
-                        .on_hover_text("liga/desliga o servidor MCP local (IA)")
-                        .clicked()
-                    {
+                    if self.mcp_card(ui) {
                         self.toggle_mcp();
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     self.nav_button(ui, Page::Settings);
                     ui.separator();
                 });
             });
+    }
+
+    /// Cartão de status do MCP na barra lateral: bolinha, nome, porta e ação. Devolve true se clicado.
+    fn mcp_card(&self, ui: &mut Ui) -> bool {
+        let on = self.mcp.is_some();
+        let (dot, status, action, border) = if on {
+            (GREEN, format!("ligado · :{}", self.mcp_port), "Desligar", GREEN.gamma_multiply(0.45))
+        } else {
+            (DIM, "desligado".to_string(), "Ligar", BORDER)
+        };
+        let width = ui.available_width();
+        let resp = egui::Frame::new()
+            .fill(PANEL_HI)
+            .stroke(egui::Stroke::new(1.0, border))
+            .corner_radius(8)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                ui.set_width(width - 20.0);
+                ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle_filled(r.center(), 4.5, dot);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(RichText::new("Servidor MCP").size(13.0).color(TEXT));
+                        ui.label(RichText::new(status).small().color(if on { GREEN } else { MUTED }));
+                    });
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(RichText::new(action).small().color(if on { MUTED } else { ACCENT }));
+                    });
+                });
+            })
+            .response
+            .interact(egui::Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(if on {
+                format!("IA local conectando em http://127.0.0.1:{}/mcp — clique para desligar", self.mcp_port)
+            } else {
+                "Liga o servidor MCP local para o Claude Desktop ler e lançar seus dados".to_string()
+            });
+        if resp.hovered() {
+            ui.painter().rect_stroke(resp.rect, 8, egui::Stroke::new(1.0, ACCENT), egui::StrokeKind::Inside);
+        }
+        resp.clicked()
     }
 
     fn nav_button(&mut self, ui: &mut Ui, p: Page) {

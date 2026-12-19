@@ -257,7 +257,7 @@ fn category_field(ui: &mut Ui, id: &str, cats: &[String], v: &mut String) {
 fn unit_hint(accounts: &[db::AccountLite], id: i64) -> &'static str {
     match accounts.iter().find(|a| a.id == id) {
         Some(a) if a.kind == "btc" => "em BTC, ex.: 0,00079122",
-        _ => "ex.: 59,20",
+        _ => "ex.: 45,90",
     }
 }
 
@@ -396,7 +396,7 @@ pub fn show(app: &mut SatofreApp, ui: &mut Ui) {
                 ui.add_space(6.0);
                 egui::Grid::new("accform").num_columns(2).spacing([12.0, 10.0]).min_col_width(110.0).show(ui, |ui| {
                     field_label(ui, "Nome");
-                    text(ui, name, "ex.: Nubank, Carteira Fria");
+                    text(ui, name, "ex.: Banco, Carteira BTC");
                     ui.end_row();
                     field_label(ui, "Tipo");
                     ui.horizontal(|ui| {
@@ -433,7 +433,7 @@ pub fn show(app: &mut SatofreApp, ui: &mut Ui) {
                 ui.add_space(6.0);
                 egui::Grid::new("fixform").num_columns(2).spacing([12.0, 10.0]).min_col_width(110.0).show(ui, |ui| {
                     field_label(ui, "Nome");
-                    text(ui, &mut input.name, "ex.: Assinatura Anthropic");
+                    text(ui, &mut input.name, "ex.: Streaming, Academia");
                     ui.end_row();
                     field_label(ui, "Valor mensal");
                     text(ui, &mut input.amount, unit_hint(&accounts, input.account_id));

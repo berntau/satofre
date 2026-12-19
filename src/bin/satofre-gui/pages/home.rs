@@ -42,7 +42,7 @@ pub fn ui(app: &mut SatofreApp, ui: &mut Ui) {
             card().show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.label(RichText::new("Bem-vindo ao satofre!").size(20.0).strong());
-                ui.label(RichText::new("Comece criando suas contas: uma de dinheiro (ex.: Nubank) e uma de bitcoin (ex.: Carteira Fria). Depois é só lançar despesas e receitas — tudo é convertido em sats pelo preço do dia.").color(MUTED));
+                ui.label(RichText::new("Comece criando suas contas: uma de dinheiro (ex.: sua conta do banco) e uma de bitcoin (ex.: Carteira BTC). Depois é só lançar despesas e receitas — tudo é convertido em sats pelo preço do dia.").color(MUTED));
                 ui.add_space(6.0);
                 if ui.add(primary("+ Criar primeira conta")).clicked() {
                     act = Some(Act::Account);

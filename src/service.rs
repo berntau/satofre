@@ -528,8 +528,8 @@ mod tests {
 
     fn mem() -> Connection {
         let c = db::open(":memory:", None).unwrap();
-        create_account(&c, "Nubank", false, "BRL").unwrap();
-        create_account(&c, "Fria", true, "").unwrap();
+        create_account(&c, "Banco", false, "BRL").unwrap();
+        create_account(&c, "Carteira", true, "").unwrap();
         c
     }
 
@@ -545,8 +545,8 @@ mod tests {
             date: "2026-12-17".into(),
             description: "Teste".into(),
             amount: amount.into(),
-            account_id: acc(c, "Nubank"),
-            to_account_id: acc(c, "Fria"),
+            account_id: acc(c, "Banco"),
+            to_account_id: acc(c, "Carteira"),
             to_amount: "0,00079122".into(),
             category: "Serviços".into(),
             excluded: false,
@@ -555,23 +555,23 @@ mod tests {
 
     #[test]
     fn parse_aceita_virgula_e_rejeita_invalido() {
-        assert_eq!(parse_amount("59,20"), Some(59.2));
-        assert_eq!(parse_amount(" 110.00 "), Some(110.0));
+        assert_eq!(parse_amount("45,90"), Some(45.9));
+        assert_eq!(parse_amount(" 39.90 "), Some(39.9));
         assert_eq!(parse_amount("-3"), None);
         assert_eq!(parse_amount("abc"), None);
-        assert_eq!(to_units(59.2, "fiat"), 5920);
+        assert_eq!(to_units(45.9, "fiat"), 4590);
         assert_eq!(to_units(0.00079122, "btc"), 79122);
     }
 
     #[test]
     fn despesa_receita_e_validacao() {
         let c = mem();
-        save_tx(&c, &input(&c, TxKind::Expense, "59,20")).unwrap();
+        save_tx(&c, &input(&c, TxKind::Expense, "45,90")).unwrap();
         save_tx(&c, &input(&c, TxKind::Income, "100")).unwrap();
         let txs = db::transactions(&c).unwrap();
         let mut amounts: Vec<i64> = txs.iter().map(|t| t.amount).collect();
         amounts.sort();
-        assert_eq!(amounts, vec![-5920, 10000]);
+        assert_eq!(amounts, vec![-4590, 10000]);
         let mut bad = input(&c, TxKind::Expense, "10");
         bad.date = "17/12/2026".into();
         assert!(save_tx(&c, &bad).is_err());
@@ -611,10 +611,10 @@ mod tests {
         let c = mem();
         let mut f = FixedInput {
             editing_id: None,
-            name: "Assinatura Anthropic".into(),
-            amount: "110".into(),
+            name: "Streaming".into(),
+            amount: "39,90".into(),
             day: "31".into(),
-            account_id: acc(&c, "Nubank"),
+            account_id: acc(&c, "Banco"),
             category: "Serviços".into(),
             enabled: true,
         };
@@ -622,14 +622,14 @@ mod tests {
         f.day = "17".into();
         save_fixed(&c, &f).unwrap();
         let fixed = db::fixed_expenses(&c).unwrap().remove(0);
-        pay_fixed(&c, &fixed, "2026-12", Some(59.2)).unwrap();
+        pay_fixed(&c, &fixed, "2026-12", Some(45.9)).unwrap();
         assert!(pay_fixed(&c, &fixed, "2026-12", None).is_err());
         let tx = db::transactions(&c).unwrap().remove(0);
-        assert_eq!(tx.amount, -5920);
+        assert_eq!(tx.amount, -4590);
         assert_eq!(tx.date, "2026-12-17");
         assert_eq!(tx.fixed_ref.as_deref(), Some("2026-12"));
         pay_fixed(&c, &fixed, "2027-01", None).unwrap();
-        assert_eq!(db::transactions(&c).unwrap().iter().filter(|t| t.amount == -11000).count(), 1);
+        assert_eq!(db::transactions(&c).unwrap().iter().filter(|t| t.amount == -3990).count(), 1);
     }
 
     #[test]
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn conta_duplicada_e_moeda_invalida() {
         let c = mem();
-        assert!(create_account(&c, "nubank", false, "BRL").is_err());
+        assert!(create_account(&c, "banco", false, "BRL").is_err());
         assert!(create_account(&c, "X", false, "REAL").is_err());
     }
 }
