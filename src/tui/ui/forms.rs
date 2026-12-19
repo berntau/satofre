@@ -202,7 +202,7 @@ pub(super) fn draw_asset_form(f: &mut Frame, app: &App, fm: &AssetForm) {
     }
     lines.push(Line::from(Span::styled(
         if fm.div_account.is_some() {
-            "lança o dividendo estimado todo dia nessa conta"
+            "lança o dividendo estimado a cada dia de pregão"
         } else {
             "← → escolhe a conta que recebe o dividendo todo dia"
         },

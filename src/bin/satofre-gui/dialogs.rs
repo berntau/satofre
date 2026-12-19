@@ -515,7 +515,7 @@ pub fn show(app: &mut SatofreApp, ui: &mut Ui) {
                 });
                 if input.dividend_account.is_some() {
                     ui.label(
-                        RichText::new("Lança todo dia o dividendo estimado (quantidade × dividendo, no preço do BTC do dia). Edite o lançamento quando souber o valor exato.")
+                        RichText::new("Lança a cada dia de pregão (seg–sex, sem feriados da bolsa americana para ativos em USD) o dividendo estimado (quantidade × dividendo, no preço do BTC do dia). Edite o lançamento quando souber o valor exato.")
                             .small()
                             .color(MUTED),
                     );

@@ -38,7 +38,7 @@ Prefere compilar? `cargo build --release` (detalhes em [docs/desenvolvimento.md]
 - **Transações**: busca, filtros e edição. Transferências e compras de BTC ligadas.
 - **Despesas fixas**: o que já foi pago e o que falta no mês, com pagamento em um clique.
 - **Ativos e Preço médio**: portfólio em R$ e sats, custo médio e resultado. Dividendos diários
-  (ex.: SATA pagando em sats) são lançados sozinhos todo dia na conta que você escolher.
+  (ex.: SATA pagando em sats) são lançados sozinhos a cada dia de pregão na conta que você escolher.
 - **Relatórios**: patrimônio, fluxo, sats ganhos × gastos, categorias e **10 indicadores de
   mercado** (Mayer, Rainbow, Medo & Ganância, Pi Cycle, Power Law…) com leitura geral.
 - **Segurança**: backup criptografado `.satofre` e banco com senha (SQLCipher).

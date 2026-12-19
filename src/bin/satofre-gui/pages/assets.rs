@@ -46,7 +46,7 @@ pub fn ui(app: &mut SatofreApp, ui: &mut Ui) {
             &div_sats.map(|s| format!("{} por dia", fmt::sats(hide, s.round() as i64))).unwrap_or_default(),
             GREEN,
         );
-        widgets::stat(&mut c[2], "Renda estimada / mês", &fmt::brl_f(hide, div_brl * 30.0), &format!("{} ativos", d.assets.len()), GREEN);
+        widgets::stat(&mut c[2], "Renda estimada / mês", &fmt::brl_f(hide, div_brl * satofre::service::TRADING_DAYS_PER_MONTH), &format!("{} ativos", d.assets.len()), GREEN);
     });
     ui.add_space(6.0);
 

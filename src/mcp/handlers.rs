@@ -462,7 +462,7 @@ pub(super) fn call_tool(conn: &Connection, name: &str, args: &Value) -> Result<S
                         "dividend_per_share": a.dividend_per_share,
                         "daily_dividend_brl": daily_brl,
                         "daily_dividend_sats": daily_sats,
-                        "monthly_dividend_sats": daily_sats.map(|s| s * 30.0),
+                        "monthly_dividend_sats": daily_sats.map(|s| s * crate::service::TRADING_DAYS_PER_MONTH),
                     })
                 })
                 .collect();

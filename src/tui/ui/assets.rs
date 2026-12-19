@@ -235,26 +235,26 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
     if div_brl > 0.0 {
         let mut div_rows: Vec<(String, String, Option<Color>)> = vec![
             (
-                "Dividendos/dia".into(),
+                "Por dia útil".into(),
                 v_brl(false, (div_brl * 100.0).round() as i64),
                 Some(GREEN),
             ),
             (
-                "Por mês".into(),
-                v_brl(false, (div_brl * 100.0 * 30.0).round() as i64),
+                "Por mês (~21 dias)".into(),
+                v_brl(false, (div_brl * 100.0 * satofre::service::TRADING_DAYS_PER_MONTH).round() as i64),
                 Some(GREEN),
             ),
         ];
         if let Some(sats) = div_sats {
             let daily = sats.round() as i64;
             div_rows.push((
-                "Em sats/dia".into(),
+                "Sats/dia útil".into(),
                 format!("{} sats", fmt_int(daily)),
                 Some(ACCENT),
             ));
             div_rows.push((
                 "Em sats/mês".into(),
-                format!("{} sats", fmt_int(daily * 30)),
+                format!("{} sats", fmt_int((sats * satofre::service::TRADING_DAYS_PER_MONTH).round() as i64)),
                 Some(ACCENT),
             ));
         } else {

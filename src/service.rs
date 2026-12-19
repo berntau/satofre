@@ -396,6 +396,99 @@ pub fn save_asset(conn: &Connection, f: &AssetInput) -> Result<String> {
     Ok(format!("ativo salvo: {name}"))
 }
 
+/// Domingo de Páscoa (algoritmo de Meeus/Jones/Butcher, calendário gregoriano).
+fn easter(year: i32) -> chrono::NaiveDate {
+    let a = year % 19;
+    let b = year / 100;
+    let c = year % 100;
+    let d = b / 4;
+    let e = b % 4;
+    let f = (b + 8) / 25;
+    let g = (b - f + 1) / 3;
+    let h = (19 * a + b - d - g + 15) % 30;
+    let i = c / 4;
+    let k = c % 4;
+    let l = (32 + 2 * e + 2 * i - h - k) % 7;
+    let m = (a + 11 * h + 22 * l) / 451;
+    let month = (h + l - 7 * m + 114) / 31;
+    let day = (h + l - 7 * m + 114) % 31 + 1;
+    chrono::NaiveDate::from_ymd_opt(year, month as u32, day as u32).unwrap()
+}
+
+/// n-ésimo dia da semana `wd` do mês (n = 1..5); n = 0 → último.
+fn nth_weekday(year: i32, month: u32, wd: chrono::Weekday, n: u32) -> chrono::NaiveDate {
+    use chrono::Datelike;
+    if n == 0 {
+        let next = if month == 12 {
+            chrono::NaiveDate::from_ymd_opt(year + 1, 1, 1)
+        } else {
+            chrono::NaiveDate::from_ymd_opt(year, month + 1, 1)
+        }
+        .unwrap();
+        let mut d = next - chrono::Duration::days(1);
+        while d.weekday() != wd {
+            d -= chrono::Duration::days(1);
+        }
+        return d;
+    }
+    let mut d = chrono::NaiveDate::from_ymd_opt(year, month, 1).unwrap();
+    while d.weekday() != wd {
+        d += chrono::Duration::days(1);
+    }
+    d + chrono::Duration::weeks((n - 1) as i64)
+}
+
+/// Feriado fixo observado pela NYSE: sábado → sexta antes, domingo → segunda depois.
+fn observed(d: chrono::NaiveDate) -> chrono::NaiveDate {
+    use chrono::{Datelike, Weekday};
+    match d.weekday() {
+        Weekday::Sat => d - chrono::Duration::days(1),
+        Weekday::Sun => d + chrono::Duration::days(1),
+        _ => d,
+    }
+}
+
+/// Feriados da bolsa americana (NYSE/Nasdaq) no ano.
+fn nyse_holidays(year: i32) -> Vec<chrono::NaiveDate> {
+    use chrono::{Datelike, Weekday};
+    let ymd = |m, d| chrono::NaiveDate::from_ymd_opt(year, m, d).unwrap();
+    let mut v = vec![
+        nth_weekday(year, 1, Weekday::Mon, 3),  // Martin Luther King Jr.
+        nth_weekday(year, 2, Weekday::Mon, 3),  // Presidents' Day
+        easter(year) - chrono::Duration::days(2), // Sexta-feira Santa
+        nth_weekday(year, 5, Weekday::Mon, 0),  // Memorial Day
+        observed(ymd(7, 4)),                    // Independência
+        nth_weekday(year, 9, Weekday::Mon, 1),  // Labor Day
+        nth_weekday(year, 11, Weekday::Thu, 4), // Thanksgiving
+        observed(ymd(12, 25)),                  // Natal
+    ];
+    // Ano-novo: se cair no sábado, a NYSE não fecha a sexta anterior (31/12)
+    let ny = ymd(1, 1);
+    if ny.weekday() != Weekday::Sat {
+        v.push(observed(ny));
+    }
+    if year >= 2022 {
+        v.push(observed(ymd(6, 19))); // Juneteenth
+    }
+    v
+}
+
+/// Dia em que a bolsa do ativo abre (dividendo diário só acumula nesses dias):
+/// sem sábado e domingo; ativos em USD também pulam os feriados da NYSE.
+pub fn is_trading_day(date: chrono::NaiveDate, currency: &str) -> bool {
+    use chrono::{Datelike, Weekday};
+    if matches!(date.weekday(), Weekday::Sat | Weekday::Sun) {
+        return false;
+    }
+    if currency.eq_ignore_ascii_case("USD") {
+        return !nyse_holidays(date.year()).contains(&date);
+    }
+    true
+}
+
+/// Dias de pregão por mês, em média (≈ 252 por ano), para estimativas mensais.
+pub const TRADING_DAYS_PER_MONTH: f64 = 21.0;
+
 /// Credita os dividendos até hoje (hora local). Mensagem curta para o rodapé, se lançou algo.
 pub fn credit_dividends_today(conn: &Connection) -> Option<String> {
     match credit_dividends(conn, chrono::Local::now().date_naive()) {
@@ -406,7 +499,7 @@ pub fn credit_dividends_today(conn: &Connection) -> Option<String> {
     }
 }
 
-/// Lança os dividendos diários dos ativos com crédito automático, de
+/// Lança os dividendos diários (só em dias de pregão) dos ativos com crédito automático, de
 /// `dividend_since` (ou do dia seguinte ao último processado) até `today`.
 ///
 /// Valor estimado: quantidade × dividendo por ação, convertido pelo câmbio `fx`
@@ -443,6 +536,12 @@ pub fn credit_dividends(conn: &Connection, today: chrono::NaiveDate) -> Result<u
         let mut last_done: Option<chrono::NaiveDate> = None;
         while day <= today {
             let date = day.format("%Y-%m-%d").to_string();
+            if !is_trading_day(day, &a.currency) {
+                // fim de semana / feriado da bolsa: sem dividendo
+                last_done = Some(day);
+                day += chrono::Duration::days(1);
+                continue;
+            }
             let amount = if acc.kind == "btc" {
                 match crate::report::price_on(conn, &date).filter(|p| *p > 0.0) {
                     Some(p) => (brl_per_day / p * 1e8).round() as i64,
@@ -797,7 +896,7 @@ mod tests {
         })
         .unwrap();
         let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 3); // 17, 18, 19
+        assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 2); // 17 e 18; 19 é sábado
         let txs = db::transactions(&c).unwrap();
         let auto: Vec<_> = txs.iter().filter(|t| t.date == "2026-12-18").collect();
         assert_eq!(auto.len(), 1);
@@ -808,8 +907,24 @@ mod tests {
         // apagou um crédito: não volta
         db::delete_tx(&c, auto[0].id).unwrap();
         assert_eq!(credit_dividends(&c, d("2026-12-19")).unwrap(), 0);
-        // dia seguinte credita só o novo
-        assert_eq!(credit_dividends(&c, d("2026-12-20")).unwrap(), 1);
+        // domingo nada; segunda 21 credita; 25/12 (Natal) não
+        assert_eq!(credit_dividends(&c, d("2026-12-20")).unwrap(), 0);
+        assert_eq!(credit_dividends(&c, d("2026-12-21")).unwrap(), 1);
+        assert_eq!(credit_dividends(&c, d("2026-12-28")).unwrap(), 4); // 22, 23, 24 e 28 (25 feriado, 26–27 fim de semana)
+    }
+
+    #[test]
+    fn pregao_nyse() {
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        assert!(is_trading_day(d("2026-12-18"), "USD")); // sexta
+        assert!(!is_trading_day(d("2026-12-19"), "USD")); // sábado
+        assert!(!is_trading_day(d("2026-12-25"), "USD")); // Natal
+        assert!(!is_trading_day(d("2026-11-26"), "USD")); // Thanksgiving 2026
+        assert!(!is_trading_day(d("2026-04-03"), "USD")); // Sexta-feira Santa 2026
+        assert!(!is_trading_day(d("2026-07-03"), "USD")); // 4/7 cai no sábado → sexta 3/7
+        assert!(!is_trading_day(d("2027-01-01"), "USD")); // ano-novo
+        assert!(is_trading_day(d("2027-12-31"), "USD")); // 1/1/2028 é sábado: 31/12 abre
+        assert!(is_trading_day(d("2026-12-25"), "BRL")); // só fim de semana para não-USD
     }
 
     #[test]

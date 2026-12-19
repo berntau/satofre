@@ -96,7 +96,8 @@ e o último preço do BTC). `a` novo ativo · `e` editar · `p` atualizar preço
 `↑↓`/`j k` percorre os cards (grade rola com muitos ativos).
 
 **Dividendo automático:** no formulário do ativo (`a`/`e`), preencha *Div./ação/dia* e escolha
-em *Creditar em* (`←`/`→`) a conta que recebe. A partir desse dia o app lança sozinho
+em *Creditar em* (`←`/`→`) a conta que recebe. A partir desse dia o app lança sozinho, **em
+cada dia de pregão** (sem sábado e domingo; ativos em USD também sem os feriados da NYSE),
 `Dividendos <ativo> (dd/mm)`, em Rendimentos, com o valor estimado (quantidade × dividendo ×
 câmbio, convertido pelo preço do BTC do dia se a conta for bitcoin). Roda ao abrir e a cada
 atualização de mercado, preenche os dias em que o app ficou fechado e pula os dias já lançados à
