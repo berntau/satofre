@@ -35,6 +35,14 @@ fn fmt_cur(currency: &str, v: f64) -> String {
     )
 }
 
+/// Quantidade no padrão brasileiro: 1.250 · 3,367 · 0,5.
+fn fmt_qty(v: f64) -> String {
+    let s = trim_float(v);
+    let (int, dec) = s.split_once('.').unwrap_or((&s, ""));
+    let int = fmt_int(int.parse::<i64>().unwrap_or(0));
+    if dec.is_empty() { int } else { format!("{int},{dec}") }
+}
+
 fn card_line(label: &str, value: &str, width: usize, value_color: Color) -> Line<'static> {
     let lab = trunc(label, width.saturating_sub(4));
     let val = trunc(value, width);
@@ -56,7 +64,8 @@ fn draw_asset_card(
     area: Rect,
     a: &db::AssetRow,
     selected: bool,
-    included: bool,
+    rate: Option<f64>,
+    btc_price: Option<f64>,
 ) {
     if area.width < 12 || area.height < 3 {
         return;
@@ -81,32 +90,50 @@ fn draw_asset_card(
     let inner = block.inner(area);
     f.render_widget(block, area);
     let w = inner.width as usize;
-    let value_brl = a.quantity * a.price;
+    let value = a.quantity * a.price;
+    // valor convertido para sats (BRL → BTC pelo último preço)
+    let to_sats = |v: f64| -> Option<i64> {
+        let r = rate?;
+        let p = btc_price?;
+        Some((v * r / p * 1e8).round() as i64)
+    };
+    let brl_is_native = a.currency.eq_ignore_ascii_case("BRL");
     let mut lines: Vec<Line> = vec![
-        card_line("Qtd", &trim_float(a.quantity), w, TEXT),
+        card_line("Qtd", &fmt_qty(a.quantity), w, TEXT),
         card_line("Preço", &fmt_cur(&a.currency, a.price), w, TEXT),
-        card_line("Valor", &fmt_cur(&a.currency, value_brl), w, ACCENT),
+        card_line("Valor", &fmt_cur(&a.currency, value), w, ACCENT),
     ];
-    if a.dividend_per_share > 0.0 {
-        lines.push(card_line(
-            "Div./dia",
-            &format!("{} {:.4}", a.currency, a.dividend_per_share).replace('.', ","),
-            w,
-            GREEN,
-        ));
-    } else {
-        lines.push(card_line("Div./dia", "—", w, DIM));
-    }
-    if included {
-        lines.push(Line::from(Span::styled(
-            trunc(" ✓ incluído no patrimônio", w),
-            Style::default().fg(GREEN),
-        )));
-    } else {
-        lines.push(Line::from(Span::styled(
+    // segunda linha de valor: em reais (ativo estrangeiro) ou em sats (ativo em BRL)
+    match rate {
+        None => lines.push(Line::from(Span::styled(
             trunc(" ⚠ sem câmbio — fora do patrimônio", w),
             Style::default().fg(RED),
-        )));
+        ))),
+        Some(r) if !brl_is_native => lines.push(card_line(
+            "Em reais",
+            &db::fmt_brl((value * r * 100.0).round() as i64),
+            w,
+            TEXT,
+        )),
+        Some(_) => lines.push(card_line(
+            "Em sats",
+            &to_sats(value)
+                .map(|s| format!("{} sats", fmt_int(s)))
+                .unwrap_or_else(|| "—".into()),
+            w,
+            TEXT,
+        )),
+    }
+    // dividendo total por dia (quantidade × dividendo por ação), não por ação
+    if a.dividend_per_share > 0.0 {
+        let day = a.quantity * a.dividend_per_share;
+        let txt = match to_sats(day) {
+            Some(s) => format!("{} · {} sats", fmt_cur(&a.currency, day), fmt_int(s)),
+            None => fmt_cur(&a.currency, day),
+        };
+        lines.push(card_line("Div./dia", &txt, w, GREEN));
+    } else {
+        lines.push(card_line("Div./dia", "— (e p/ definir)", w, DIM));
     }
     f.render_widget(Paragraph::new(lines), inner);
 }
@@ -149,40 +176,32 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         .count();
 
     // summary rows (direita)
-    let mut sum_rows: Vec<(String, String, Option<Color>)> = vec![
-        (
-            "Ativos".into(),
-            app.assets.len().to_string(),
-            Some(TEXT),
-        ),
-        (
-            "No patrimônio".into(),
-            included_count.to_string(),
-            Some(TEXT),
-        ),
-        (
-            "Valor total".into(),
-            if total_brl_cents > 0 {
-                db::fmt_brl(total_brl_cents)
-            } else {
-                "—".to_string()
-            },
-            Some(ACCENT),
-        ),
-        (
-            "Valor em sats".into(),
-            sats_equiv
-                .map(|s| format!("{} sats", fmt_int(s)))
-                .unwrap_or_else(|| "—".to_string()),
-            Some(ACCENT),
-        ),
-    ];
-    for (cur, v) in totals.iter().take(4) {
-        sum_rows.push((
-            format!("Em {cur}"),
-            fmt_cur(cur, *v),
-            None,
-        ));
+    let n_assets = app.assets.len();
+    let mut sum_rows: Vec<(String, String, Option<Color>)> = vec![if included_count == n_assets {
+        ("Ativos".into(), n_assets.to_string(), Some(TEXT))
+    } else {
+        ("No patrimônio".into(), format!("{included_count} de {n_assets}"), Some(TEXT))
+    }];
+    sum_rows.push((
+        "Valor total".into(),
+        if total_brl_cents > 0 { db::fmt_brl(total_brl_cents) } else { "—".to_string() },
+        Some(ACCENT),
+    ));
+    sum_rows.push((
+        "Em sats".into(),
+        sats_equiv
+            .map(|s| format!("{} sats", fmt_int(s)))
+            .unwrap_or_else(|| "—".to_string()),
+        Some(ACCENT),
+    ));
+    // por moeda só quando há mais de uma (com uma só, repetiria o total)
+    if totals.len() > 1 {
+        sum_rows.push(("".into(), "".into(), None));
+        for (cur, v) in totals.iter().take(4) {
+            sum_rows.push((format!("Em {cur}"), fmt_cur(cur, *v), None));
+        }
+    } else if let Some((cur, v)) = totals.first().filter(|(c, _)| !c.eq_ignore_ascii_case("BRL")) {
+        sum_rows.push((format!("Valor em {cur}"), fmt_cur(cur, *v), None));
     }
     if !missing_fx.is_empty() {
         sum_rows.push((
@@ -277,8 +296,11 @@ pub(super) fn draw_assets(f: &mut Frame, app: &mut App, area: Rect) {
         }
         let card_area = Rect::new(x, y, col_w, CARD_H);
         let a = &app.assets[idx];
-        let included = a.currency.eq_ignore_ascii_case("BRL")
-            || report::fx_rate(app.conn, &a.currency).is_some();
-        draw_asset_card(f, card_area, a, idx == app.sel, included);
+        let rate = if a.currency.eq_ignore_ascii_case("BRL") {
+            Some(1.0)
+        } else {
+            report::fx_rate(app.conn, &a.currency)
+        };
+        draw_asset_card(f, card_area, a, idx == app.sel, rate, price);
     }
 }
