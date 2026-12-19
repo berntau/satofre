@@ -145,6 +145,7 @@ pub(crate) fn handle_sidebar_key(app: &mut App, code: KeyCode) -> Result<bool> {
             );
         }
         KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('A') => open_agent(app),
         KeyCode::Char('b') => app.mode = backup_form(&app.db_path),
         KeyCode::Char('i') => app.mode = restore_form(),
         KeyCode::Char('r') => {
@@ -207,6 +208,7 @@ pub(crate) fn handle_home_key(app: &mut App, code: KeyCode) -> Result<bool> {
             app.hide_values = !app.hide_values;
         }
         KeyCode::Char('m') => toggle_mcp(app),
+        KeyCode::Char('A') => open_agent(app),
         KeyCode::Char('b') => {
             app.home_sel = 6;
             app.mode = backup_form(&app.db_path);

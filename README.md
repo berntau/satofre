@@ -41,7 +41,8 @@ Prefere compilar? `cargo build --release` (detalhes em [docs/desenvolvimento.md]
 - **Relatórios**: patrimônio, fluxo, sats ganhos × gastos, categorias e **10 indicadores de
   mercado** (Mayer, Rainbow, Medo & Ganância, Pi Cycle, Power Law…) com leitura geral.
 - **Segurança**: backup criptografado `.satofre` e banco com senha (SQLCipher).
-- **IA**: servidor MCP local para o Claude Desktop ler e lançar dados.
+- **IA**: botão *Pedir ao agente* (tecla `A` na TUI) abre o Claude Code já conectado ao
+  satofre: é só dizer "gastei 45,90 no mercado" e confirmar.
 - **Privacidade**: tecla `o` (ou botão *ocultar valores*) esconde o patrimônio.
 
 ## Começando

@@ -353,10 +353,10 @@ pub(super) fn draw_sidebar(f: &mut Frame, app: &mut App, area: Rect) {
 pub(super) fn footer_hints(app: &App) -> &'static str {
     match &app.mode {
         Mode::Normal if app.sidebar_visible && app.focus == Focus::Sidebar => {
-            "↑↓/j k muda de aba · Enter/→/Tab abre a aba à direita · 1–6 direto · o ocultar · m MCP"
+            "↑↓/j k muda de aba · Enter/→/Tab abre a aba à direita · 1–6 direto · o ocultar · m MCP · A agente"
         }
         Mode::Normal if !app.sidebar_visible && app.tab == 0 => {
-            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · Tab abas"
+            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · A agente · Tab abas"
         }
         Mode::Normal if !app.sidebar_visible && app.tab == 2 => {
             "a nova fixa · e editar · d excluir · Enter/p pagar·desfazer · [ ] mês · Tab abas"
@@ -368,7 +368,7 @@ pub(super) fn footer_hints(app: &App) -> &'static str {
             "h l ← → · PgUp/PgDn páginas · [ ] mês · Tab abas"
         }
         Mode::Normal if app.tab == 0 => {
-            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · Tab menu"
+            "n nova conta · a nova transação · ↑↓ contas · o ocultar · m MCP · A agente · Tab menu"
         }
         Mode::Normal if app.tab == 1 => {
             "a nova · e/Enter editar · d excluir · / buscar · f conta · c categoria · x limpar"
@@ -396,9 +396,9 @@ pub(super) fn footer_hints(app: &App) -> &'static str {
         }
         Mode::Normal => {
             if app.sidebar_visible {
-                "Tab menu · ↑↓ rolar · r recarregar · m MCP"
+                "Tab menu · ↑↓ rolar · r recarregar · m MCP · A agente"
             } else {
-                "Tab abas · ↑↓ rolar · r recarregar · m MCP"
+                "Tab abas · ↑↓ rolar · r recarregar · m MCP · A agente"
             }
         }
         Mode::Search => "digite para filtrar · Enter confirmar · Esc limpar · Ctrl+U apagar",
@@ -539,6 +539,7 @@ pub(super) fn draw_help(f: &mut Frame, app: &mut App) {
     left.push(help_key("r", "recarregar do banco"));
     left.push(help_key("o", "modo privacidade (oculta patrimônio)"));
     left.push(help_key("m", "ligar / desligar MCP"));
+    left.push(help_key("A", "pedir ao agente (Claude, via MCP)"));
     left.push(help_key("q / Ctrl+C", "sair"));
     if !app.home {
         left.push(Line::from(""));

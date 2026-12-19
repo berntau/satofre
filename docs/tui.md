@@ -62,6 +62,7 @@ mostra a dica `Tab menu lateral` / `Tab/→ conteúdo` conforme o foco.
 | `[` / `]` | Relatórios | mês anterior / próximo mês |
 | `t` | Relatórios (Evolução) | alterna o período do gráfico (6 / 12 / 24 / 60 meses) |
 | `o` | geral | ocultar / mostrar valores (modo privacidade) |
+| `A` | geral | pedir ao agente: liga o MCP e abre um terminal com o Claude Code conectado ao satofre |
 | `m` | geral | ligar / desligar o servidor MCP (indicador `MCP ● on :5200` no menu lateral ou no topo) |
 | mouse | geral | clique no menu lateral, nas páginas de Relatórios e nas linhas das listas; roda do mouse rola as listas |
 

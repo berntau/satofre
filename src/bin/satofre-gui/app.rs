@@ -444,6 +444,20 @@ impl SatofreApp {
 
     // ----------------------------------------------------------- MCP
 
+    /// Liga o MCP (se preciso) e abre um terminal com o Claude Code conectado a ele.
+    pub fn open_agent(&mut self) {
+        if self.mcp.is_none() {
+            self.toggle_mcp();
+            if self.mcp.is_none() {
+                return;
+            }
+        }
+        match satofre::agent::launch(self.mcp_port) {
+            Ok(()) => self.notify("Agente aberto em outro terminal"),
+            Err(e) => self.notify_err(format!("Agente: {e}")),
+        }
+    }
+
     pub fn toggle_mcp(&mut self) {
         if let Some((stop, h)) = self.mcp.take() {
             stop.store(true, Ordering::Relaxed);
@@ -534,6 +548,14 @@ impl SatofreApp {
                 }
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.label(RichText::new(format!("v{}", env!("CARGO_PKG_VERSION"))).small().color(DIM));
+                    if ui
+                        .add_sized([ui.available_width(), 30.0], crate::theme::primary("✦  Pedir ao agente"))
+                        .on_hover_text("Abre um terminal com o Claude conectado ao satofre para lançar gastos conversando")
+                        .clicked()
+                    {
+                        self.open_agent();
+                    }
+                    ui.add_space(4.0);
                     if self.mcp_card(ui) {
                         self.toggle_mcp();
                     }

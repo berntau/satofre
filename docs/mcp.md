@@ -13,6 +13,18 @@ Pode ser ligado de duas formas:
 
 Endpoint: `http://localhost:5200/mcp`
 
+## Pedir ao agente
+
+O botão **✦ Pedir ao agente** (barra lateral da GUI) ou a tecla **`A`** (TUI) liga o MCP, se
+preciso, e abre um terminal novo com o [Claude Code](https://claude.com/claude-code) conectado
+só ao satofre. O agente consulta contas e categorias, propõe o lançamento e só grava depois que
+você confirma. Ferramentas de leitura são liberadas sem perguntar.
+
+- Windows: usa o Claude Code do Windows se houver; senão, o do WSL, pelo Windows Terminal.
+- Linux: abre no primeiro terminal encontrado (`x-terminal-emulator`, `gnome-terminal`, `konsole`…). macOS: Terminal.
+- O agente roda na pasta `~/.satofre/agente` (na primeira vez o Claude pede para confiar nela).
+- Outro terminal ou agente: defina `SATOFRE_AGENT_CMD` (`{port}` vira a porta do MCP).
+
 No Claude Desktop (`%APPDATA%\Claude\claude_desktop_config.json`):
 
 ```json

@@ -55,6 +55,7 @@ pub(super) fn handle_key(app: &mut App, k: KeyEvent) -> Result<bool> {
                 KeyCode::Char('m') => {
                     toggle_mcp(app);
                 }
+                KeyCode::Char('A') => open_agent(app),
                 KeyCode::Char('b') => next = backup_form(&app.db_path),
                 KeyCode::Char('i') => next = restore_form(),
                 KeyCode::Char('o') => {

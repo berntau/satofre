@@ -715,6 +715,20 @@ fn toggle_mcp(app: &mut App) {
     }
 }
 
+/// Liga o MCP (se preciso) e abre um terminal com o Claude Code conectado a ele.
+fn open_agent(app: &mut App) {
+    if !app.mcp_running {
+        toggle_mcp(app);
+        if !app.mcp_running {
+            return; // mensagem de erro do MCP já está no rodapé
+        }
+    }
+    app.message = Some(match satofre::agent::launch(app.mcp_port) {
+        Ok(()) => "agente aberto em outro terminal · MCP ligado".into(),
+        Err(e) => format!("agente: {e}"),
+    });
+}
+
 /// Dispara a atualização de mercado numa thread (conexão própria ao banco).
 fn start_market_update(app: &mut App, manual: bool) {
     if app.market_rx.is_some() {
