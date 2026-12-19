@@ -279,7 +279,7 @@ pub fn save_fixed(conn: &Connection, f: &FixedInput) -> Result<String> {
     if name.is_empty() {
         bail!("nome vazio");
     }
-    let amount = parse_amount(&f.amount).ok_or_else(|| anyhow!("valor inválido (ex.: 206,90)"))?;
+    let amount = parse_amount(&f.amount).ok_or_else(|| anyhow!("valor inválido (ex.: 39,90)"))?;
     let day: i64 = f.day.trim().parse().map_err(|_| anyhow!("dia inválido (1 a 28)"))?;
     if !(1..=28).contains(&day) {
         bail!("dia deve ser entre 1 e 28");
